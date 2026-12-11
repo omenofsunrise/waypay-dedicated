@@ -14,7 +14,7 @@ type Person struct {
 	FullName            string    `json:"full_name"`
 	PhoneNumber         *string   `json:"phone_number,omitempty"`
 	Email               *string   `json:"email,omitempty"`
-	BirthDate           *string   `json:"birth_date,omitempty"` // YYYY-MM-DD
+	BirthDate           *string   `json:"birth_date,omitempty"`
 	RegistrationAddress *string   `json:"registration_address,omitempty"`
 	FactAddress         *string   `json:"fact_address,omitempty"`
 	IsDeleted           bool      `json:"is_deleted"`

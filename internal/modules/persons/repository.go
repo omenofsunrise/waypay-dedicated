@@ -72,8 +72,6 @@ const selectColumns = `
 	created_at,
 	updated_at`
 
-// ---- Create --------------------------------------------------------------
-
 func (r *Repo) Create(ctx context.Context, in CreateInput) (*Person, error) {
 	in.Normalize()
 	if err := in.Validate(); err != nil {
@@ -104,8 +102,6 @@ func (r *Repo) Create(ctx context.Context, in CreateInput) (*Person, error) {
 	}
 	return p, nil
 }
-
-// ---- Read ----------------------------------------------------------------
 
 func (r *Repo) GetByID(ctx context.Context, id string) (*Person, error) {
 	const q = `SELECT ` + selectColumns + `
@@ -160,8 +156,6 @@ func (r *Repo) List(ctx context.Context, f ListFilter) ([]Person, error) {
 	}
 	return out, rows.Err()
 }
-
-// ---- Update --------------------------------------------------------------
 
 func (r *Repo) Update(ctx context.Context, id string, in UpdateInput) (*Person, error) {
 	in.Normalize()
@@ -218,8 +212,6 @@ func (r *Repo) Update(ctx context.Context, id string, in UpdateInput) (*Person, 
 	return p, err
 }
 
-// ---- Delete (soft) -------------------------------------------------------
-
 func (r *Repo) SoftDelete(ctx context.Context, id string) error {
 	const q = `UPDATE persons SET is_deleted = TRUE
 		WHERE id = $1::uuid AND is_deleted = FALSE`
@@ -252,8 +244,6 @@ func commitAndReturn(tx *sql.Tx, p *Person, created bool) (*Person, bool, error)
 	return p, created, nil
 }
 
-// ---- helpers -------------------------------------------------------------
-
 func nullableStr(s string) any {
 	if strings.TrimSpace(s) == "" {
 		return nil
@@ -271,7 +261,7 @@ func deref(p *string) any {
 func isUniqueViolation(err error) bool {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
-		return pgErr.Code == "23505" // unique_violation
+		return pgErr.Code == "23505"
 	}
 	return false
 }
