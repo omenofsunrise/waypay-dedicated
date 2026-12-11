@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 
+	"waypay_dedicated/internal/migrator"
 	"waypay_dedicated/sdk"
 )
 
@@ -42,49 +45,64 @@ type Lock struct {
 }
 
 func Load(directory string, key ed25519.PublicKey, policy Policy) (Lock, error) {
+	lock, _, err := load(directory, key, policy, false)
+	return lock, err
+}
+
+func LoadForStartup(directory string, key ed25519.PublicKey, policy Policy) (Lock, []migrator.ModuleMigrations, error) {
+	return load(directory, key, policy, true)
+}
+
+func load(directory string, key ed25519.PublicKey, policy Policy, collectMigrations bool) (Lock, []migrator.ModuleMigrations, error) {
 	root, err := os.OpenRoot(directory)
 	if err != nil {
-		return Lock{}, err
+		return Lock{}, nil, err
 	}
 	defer root.Close()
 	data, err := readRoot(root, lockFilename, maxManifestSize)
 	if err != nil {
-		return Lock{}, err
+		return Lock{}, nil, err
 	}
 	var lock Lock
 	if err := decode(data, &lock); err != nil {
-		return Lock{}, err
+		return Lock{}, nil, err
 	}
 	if lock.Format != formatVersion || lock.Platform != policy.Platform || lock.Extensions == nil {
-		return Lock{}, fmt.Errorf("invalid lock format or platform, expected format %d for %s", formatVersion, policy.Platform)
+		return Lock{}, nil, fmt.Errorf("invalid lock format or platform, expected format %d for %s", formatVersion, policy.Platform)
 	}
 	packages := make([]Package, 0, len(lock.Extensions))
 	ids := make(map[string]bool, len(lock.Extensions))
 	for _, entry := range lock.Extensions {
 		if !identifier.MatchString(entry.ID) || ids[entry.ID] || !validVersion(entry.Version) {
-			return Lock{}, fmt.Errorf("invalid or duplicate extension %q in lock", entry.ID)
+			return Lock{}, nil, fmt.Errorf("invalid or duplicate extension %q in lock", entry.ID)
 		}
 		ids[entry.ID] = true
 		if !digestPattern.MatchString(entry.SHA256) {
-			return Lock{}, fmt.Errorf("extension %q has an invalid artifact digest", entry.ID)
+			return Lock{}, nil, fmt.Errorf("extension %q has an invalid artifact digest", entry.ID)
 		}
 		archive, err := readRoot(root, packageFilename(entry.SHA256), maxArchiveSize)
 		if err != nil {
-			return Lock{}, fmt.Errorf("load extension %s: %w", entry.ID, err)
+			return Lock{}, nil, fmt.Errorf("load extension %s: %w", entry.ID, err)
 		}
-		pkg, err := Verify(archive, key)
+		pkg, err := verify(archive, key, collectMigrations)
 		if err != nil {
-			return Lock{}, fmt.Errorf("verify extension %s: %w", entry.ID, err)
+			return Lock{}, nil, fmt.Errorf("verify extension %s: %w", entry.ID, err)
 		}
 		if entry != lockedExtension(pkg) {
-			return Lock{}, fmt.Errorf("extension %s does not match the pinned artifact", entry.ID)
+			return Lock{}, nil, fmt.Errorf("extension %s does not match the pinned artifact", entry.ID)
 		}
 		packages = append(packages, pkg)
 	}
-	if err := policy.validateSet(packages); err != nil {
-		return Lock{}, err
+	if err := policy.validateAndOrder(packages); err != nil {
+		return Lock{}, nil, err
 	}
-	return lock, nil
+	var batch []migrator.ModuleMigrations
+	for _, pkg := range packages {
+		if len(pkg.migrations) > 0 {
+			batch = append(batch, migrator.ModuleMigrations{Module: pkg.Manifest.ID, Migrations: pkg.migrations})
+		}
+	}
+	return lock, batch, nil
 }
 
 func Store(directory string, paths []string, key ed25519.PublicKey, policy Policy) (Lock, error) {
@@ -106,7 +124,7 @@ func Store(directory string, paths []string, key ed25519.PublicKey, policy Polic
 		}
 		packages = append(packages, pkg)
 	}
-	if err := policy.validateSet(packages); err != nil {
+	if err := policy.validateAndOrder(packages); err != nil {
 		return Lock{}, err
 	}
 
@@ -130,12 +148,12 @@ func Store(directory string, paths []string, key ed25519.PublicKey, policy Polic
 	return lock, nil
 }
 
-func (p Policy) validateSet(packages []Package) error {
+func (p Policy) validateAndOrder(packages []Package) error {
 	versions := make(map[string]string, len(p.Builtins)+len(packages))
 	for id, version := range p.Builtins {
 		versions[id] = version
 	}
-	external := make(map[string]Manifest, len(packages))
+	external := make(map[string]Package, len(packages))
 	for _, pkg := range packages {
 		m := pkg.Manifest
 		if _, exists := versions[m.ID]; exists {
@@ -148,7 +166,7 @@ func (p Policy) validateSet(packages []Package) error {
 			return fmt.Errorf("extension %s requires kernel API %s, instance uses %s", m.ID, m.KernelAPI, p.KernelAPI)
 		}
 		versions[m.ID] = m.Version
-		external[m.ID] = m
+		external[m.ID] = pkg
 	}
 
 	for _, pkg := range packages {
@@ -174,6 +192,7 @@ func (p Policy) validateSet(packages []Package) error {
 		visited  = 2
 	)
 	state := make(map[string]int, len(external))
+	ordered := make([]Package, 0, len(packages))
 	var visit func(string) error
 	visit = func(id string) error {
 		switch state[id] {
@@ -183,7 +202,7 @@ func (p Policy) validateSet(packages []Package) error {
 			return nil
 		}
 		state[id] = visiting
-		for dependency := range external[id].Requires {
+		for _, dependency := range slices.Sorted(maps.Keys(external[id].Manifest.Requires)) {
 			if _, exists := external[dependency]; exists {
 				if err := visit(dependency); err != nil {
 					return err
@@ -191,6 +210,7 @@ func (p Policy) validateSet(packages []Package) error {
 			}
 		}
 		state[id] = visited
+		ordered = append(ordered, external[id])
 		return nil
 	}
 	for _, pkg := range packages {
@@ -198,6 +218,7 @@ func (p Policy) validateSet(packages []Package) error {
 			return err
 		}
 	}
+	copy(packages, ordered)
 	return nil
 }
 

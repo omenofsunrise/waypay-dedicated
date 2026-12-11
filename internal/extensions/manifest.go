@@ -2,11 +2,14 @@ package extensions
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"runtime"
 	"strings"
 
 	"golang.org/x/mod/semver"
+
+	"waypay_dedicated/sdk"
 )
 
 const formatVersion = 1
@@ -37,8 +40,9 @@ func (p Platform) supported() bool {
 }
 
 type Migration struct {
-	Version int    `json:"version"`
-	Path    string `json:"path"`
+	Version int      `json:"version"`
+	Path    string   `json:"path"`
+	After   []string `json:"after,omitempty"`
 }
 
 type Manifest struct {
@@ -126,11 +130,22 @@ func (m Manifest) validate() error {
 	versions := make(map[int]bool)
 	paths := make(map[string]bool)
 	for _, migration := range m.Migrations {
-		if migration.Version <= 0 || versions[migration.Version] {
+		if migration.Version <= 0 || migration.Version > math.MaxInt32 || versions[migration.Version] {
 			return fmt.Errorf("invalid or duplicate migration version %d", migration.Version)
 		}
 		if !migrationPath.MatchString(migration.Path) || paths[migration.Path] {
 			return fmt.Errorf("invalid or duplicate migration path %q", migration.Path)
+		}
+		refs := make(map[sdk.MigrationID]bool, len(migration.After))
+		for _, ref := range migration.After {
+			id, err := sdk.ParseMigrationID(ref)
+			if err != nil {
+				return fmt.Errorf("migration %d: %w", migration.Version, err)
+			}
+			if refs[id] || (id.Module == m.ID && id.Version >= migration.Version) {
+				return fmt.Errorf("migration %d: invalid or duplicate dependency %s", migration.Version, id)
+			}
+			refs[id] = true
 		}
 		versions[migration.Version] = true
 		paths[migration.Path] = true

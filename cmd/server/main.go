@@ -40,6 +40,7 @@ func main() {
 		log.Fatal(err)
 	}
 	builtin := modules.Builtin()
+	var extensionMigrations []migrator.ModuleMigrations
 	if cfg.ExtensionsDir != "" {
 		keyData, err := os.ReadFile(cfg.ExtensionsPublicKeyFile)
 		if err != nil {
@@ -49,12 +50,17 @@ func main() {
 		if err != nil {
 			log.Fatalf("extension verification key: %v", err)
 		}
-		lock, err := extensions.Load(cfg.ExtensionsDir, key, extensions.HostPolicy(builtin))
+		lock, batch, err := extensions.LoadForStartup(cfg.ExtensionsDir, key, extensions.HostPolicy(builtin))
 		if err != nil {
 			log.Fatalf("verify instance extensions: %v", err)
 		}
+		extensionMigrations = batch
 		log.Printf("verified %d extensions for %s", len(lock.Extensions), lock.Platform)
 	}
+
+	ctx, stop := signal.NotifyContext(context.Background(),
+		syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
 
 	db, err := sql.Open("pgx", cfg.DatabaseURL)
 	if err != nil {
@@ -66,7 +72,7 @@ func main() {
 	db.SetMaxIdleConns(cfg.DBMaxIdleConns)
 	db.SetConnMaxLifetime(cfg.DBConnMaxLifetime)
 
-	if err := db.Ping(); err != nil {
+	if err := db.PingContext(ctx); err != nil {
 		log.Fatal(err)
 	}
 
@@ -77,14 +83,12 @@ func main() {
 	if err := k.LoadAll(builtin); err != nil {
 		log.Fatal(err)
 	}
-
-	if err := mig.ApplyAll(); err != nil {
+	if err := mig.RegisterBatch(extensionMigrations); err != nil {
 		log.Fatal(err)
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(),
-		syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
+	if err := mig.ApplyAll(ctx); err != nil {
+		log.Fatal(err)
+	}
 
 	srv := &http.Server{
 		Addr:    cfg.HTTPAddr,

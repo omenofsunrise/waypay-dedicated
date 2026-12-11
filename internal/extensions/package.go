@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+
+	"waypay_dedicated/sdk"
 )
 
 const (
@@ -26,8 +28,9 @@ const (
 )
 
 type Package struct {
-	Manifest Manifest
-	SHA256   string
+	Manifest   Manifest
+	SHA256     string
+	migrations []sdk.Migration
 }
 
 func PublicKey(data []byte) (ed25519.PublicKey, error) {
@@ -152,6 +155,10 @@ func Pack(source *os.Root, executablePath string, key ed25519.PrivateKey) ([]byt
 }
 
 func Verify(archive []byte, key ed25519.PublicKey) (Package, error) {
+	return verify(archive, key, false)
+}
+
+func verify(archive []byte, key ed25519.PublicKey, collectMigrations bool) (Package, error) {
 	if len(key) != ed25519.PublicKeySize || len(archive) > maxArchiveSize {
 		return Package{}, errors.New("invalid extension archive size or verification key")
 	}
@@ -196,6 +203,7 @@ func Verify(archive []byte, key ed25519.PublicKey) (Package, error) {
 		return Package{}, err
 	}
 	total := len(binary)
+	var migrations []sdk.Migration
 	for _, migration := range manifest.Migrations {
 		limit := min(maxMigrationSize, maxArchiveSize-total)
 		sql, err := verifyFile(files[migration.Path], manifest.Files[migration.Path], limit)
@@ -206,8 +214,13 @@ func Verify(archive []byte, key ed25519.PublicKey) (Package, error) {
 			return Package{}, fmt.Errorf("empty migration %s", migration.Path)
 		}
 		total += len(sql)
+		if collectMigrations {
+			migrations = append(migrations, sdk.Migration{
+				Version: migration.Version, Name: migration.Path, UpSQL: string(sql), After: migration.After,
+			})
+		}
 	}
-	return Package{Manifest: manifest, SHA256: checksum(archive)}, nil
+	return Package{Manifest: manifest, SHA256: checksum(archive), migrations: migrations}, nil
 }
 
 func verifyFile(file *zip.File, digest string, limit int) ([]byte, error) {

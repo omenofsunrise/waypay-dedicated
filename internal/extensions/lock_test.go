@@ -41,13 +41,13 @@ func TestPolicyValidatesExactPackageSet(t *testing.T) {
 			if tc.configure != nil {
 				tc.configure(&a, &b)
 			}
-			err := policy.validateSet([]Package{{Manifest: a}, {Manifest: b}})
+			err := policy.validateAndOrder([]Package{{Manifest: a}, {Manifest: b}})
 			if tc.want == "" {
 				if err != nil {
 					t.Fatal(err)
 				}
 			} else if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("validateSet() = %v, want %q", err, tc.want)
+				t.Fatalf("validateAndOrder() = %v, want %q", err, tc.want)
 			}
 		})
 	}

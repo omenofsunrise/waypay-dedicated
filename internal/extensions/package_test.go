@@ -26,7 +26,7 @@ func TestVerifiedPackageAndInstanceLock(t *testing.T) {
 		Format: 1, ID: "person-notes", Version: "1.1.0", KernelAPI: ">=1.0.0 <2.0.0",
 		Platform: platform, Requires: map[string]string{"persons": ">=1.0.0 <2.0.0"},
 		Permissions: []string{"persons.read"},
-		Migrations:  []Migration{{Version: 1, Path: "migrations/001_notes.sql"}},
+		Migrations:  []Migration{{Version: 1, Path: "migrations/001_notes.sql", After: []string{"persons/1"}}},
 	}
 	source := t.TempDir()
 	data, err := json.Marshal(manifest)
@@ -74,11 +74,19 @@ func TestVerifiedPackageAndInstanceLock(t *testing.T) {
 	if loaded, err := Load(instance, public, policy); err != nil || len(loaded.Extensions) != 1 || loaded.Extensions[0] != lock.Extensions[0] {
 		t.Fatalf("previous lock was not preserved: %#v, %v", loaded, err)
 	}
+	_, batch, err := LoadForStartup(instance, public, policy)
+	if err != nil || len(batch) != 1 || batch[0].Module != "person-notes" || len(batch[0].Migrations) != 1 {
+		t.Fatalf("startup migration batch = %#v, %v", batch, err)
+	}
+	migration := batch[0].Migrations[0]
+	if migration.UpSQL != "SELECT 1;" || len(migration.After) != 1 || migration.After[0] != "persons/1" {
+		t.Fatalf("unexpected verified startup migration: %#v", migration)
+	}
 
 	tampered := replaceEntry(t, archive, manifest.Migrations[0].Path, []byte("SELECT 2;"))
 	writeTestFile(t, filepath.Join(instance, packageFilename(pkg.SHA256)), tampered)
-	if _, err := Load(instance, public, policy); err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
-		t.Fatalf("load after SQL changed = %v, want checksum mismatch", err)
+	if _, batch, err := LoadForStartup(instance, public, policy); err == nil || !strings.Contains(err.Error(), "checksum mismatch") || batch != nil {
+		t.Fatalf("load after SQL changed = %#v, %v, want checksum mismatch and no migrations", batch, err)
 	}
 
 	manifest.Version = "2.0.0"
