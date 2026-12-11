@@ -1,12 +1,19 @@
 package main
 
 import (
+	"context"
 	"database/sql"
+	"errors"
 	"log"
 	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
+	"waypay_dedicated/internal/auth"
 	"waypay_dedicated/internal/config"
 	"waypay_dedicated/internal/kernel"
 	"waypay_dedicated/internal/migrator"
@@ -21,6 +28,14 @@ func main() {
 	}
 
 	cfg, err := config.Load()
+	if err != nil {
+		log.Fatal(err)
+	}
+	publicKey, err := os.ReadFile(cfg.AuthPublicKeyFile)
+	if err != nil {
+		log.Fatalf("read AUTH_PUBLIC_KEY_FILE: %v", err)
+	}
+	authVerifier, err := auth.NewVerifier(publicKey, cfg.AuthIssuer, cfg.AuthAudience)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -41,7 +56,7 @@ func main() {
 
 	rbacEngine := rbac.NewEngine()
 	mig := migrator.New(db)
-	k := kernel.New(rbacEngine, mig, db, logger)
+	k := kernel.New(rbacEngine, mig, db, logger, authVerifier)
 
 	modules := []sdk.Module{
 		persons.New(),
@@ -55,8 +70,44 @@ func main() {
 		log.Fatal(err)
 	}
 
-	log.Println("listening on", cfg.HTTPAddr)
-	if err := http.ListenAndServe(cfg.HTTPAddr, k.BuildMux()); err != nil {
-		log.Fatal(err)
+	ctx, stop := signal.NotifyContext(context.Background(),
+		syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	srv := &http.Server{
+		Addr:    cfg.HTTPAddr,
+		Handler: k.BuildMux(),
 	}
+
+	workersDone := make(chan struct{})
+	go func() {
+		defer close(workersDone)
+		k.RunWorkers(ctx)
+	}()
+
+	httpErr := make(chan error, 1)
+	go func() {
+		log.Println("listening on", cfg.HTTPAddr)
+		err := srv.ListenAndServe()
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			httpErr <- err
+		}
+	}()
+
+	select {
+	case err := <-httpErr:
+		log.Printf("http server error: %v", err)
+		stop()
+	case <-ctx.Done():
+		log.Println("shutdown signal received")
+	}
+
+	shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutCtx); err != nil {
+		log.Printf("http shutdown: %v", err)
+	}
+
+	<-workersDone
+	log.Println("shutdown complete")
 }

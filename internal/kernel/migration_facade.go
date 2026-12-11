@@ -1,24 +1,26 @@
 package kernel
 
 import (
+	"slices"
+
 	"waypay_dedicated/internal/migrator"
 	"waypay_dedicated/sdk"
 )
 
 type migrationFacade struct {
-	migrator *migrator.Migrator
-	module   string
+	pending []sdk.Migration
+	err     error
 }
 
-func (f *migrationFacade) Register(migs ...sdk.Migration) error {
-	internal := make([]migrator.Migration, 0, len(migs))
-	for _, m := range migs {
-		internal = append(internal, migrator.Migration{
-			Version: m.Version,
-			Name:    m.Name,
-			UpSQL:   m.UpSQL,
-			DownSQL: m.DownSQL,
-		})
+func (f *migrationFacade) Register(migrations ...sdk.Migration) error {
+	if f.err != nil {
+		return f.err
 	}
-	return f.migrator.Register(f.module, internal...)
+	pending := slices.Concat(f.pending, migrations)
+	if err := migrator.Validate(pending); err != nil {
+		f.err = err
+		return err
+	}
+	f.pending = pending
+	return nil
 }

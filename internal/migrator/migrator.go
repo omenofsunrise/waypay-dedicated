@@ -3,43 +3,79 @@ package migrator
 import (
 	"database/sql"
 	"fmt"
-	"log"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
+
+	"waypay_dedicated/sdk"
 )
 
-type Migration struct {
-	Module  string
-	Version int
-	Name    string
-	UpSQL   string
-	DownSQL string
+type ModuleMigrations struct {
+	Module     string
+	Migrations []sdk.Migration
 }
 
 type Migrator struct {
 	db      *sql.DB
 	mu      sync.Mutex
-	pending map[string][]Migration
+	pending map[string][]sdk.Migration
+	order   []string
 }
 
 func New(db *sql.DB) *Migrator {
 	return &Migrator{
 		db:      db,
-		pending: map[string][]Migration{},
+		pending: map[string][]sdk.Migration{},
 	}
 }
 
-func (m *Migrator) Register(moduleName string, migs ...Migration) error {
+func Validate(migrations []sdk.Migration) error {
+	seen := make(map[int]bool, len(migrations))
+	for _, migration := range migrations {
+		switch {
+		case migration.Version <= 0:
+			return fmt.Errorf("migration %q: version must be > 0", migration.Name)
+		case seen[migration.Version]:
+			return fmt.Errorf("duplicate migration version %d", migration.Version)
+		case strings.TrimSpace(migration.Name) == "":
+			return fmt.Errorf("migration %d: name is required", migration.Version)
+		case strings.TrimSpace(migration.UpSQL) == "":
+			return fmt.Errorf("migration %d: up SQL is required", migration.Version)
+		}
+		seen[migration.Version] = true
+	}
+	return nil
+}
+
+func (m *Migrator) Register(moduleName string, migrations ...sdk.Migration) error {
+	return m.RegisterBatch([]ModuleMigrations{{Module: moduleName, Migrations: migrations}})
+}
+
+func (m *Migrator) RegisterBatch(batch []ModuleMigrations) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	for _, mig := range migs {
-		if mig.Version <= 0 {
-			return fmt.Errorf("migration version must be > 0 (module %s, name %s)",
-				moduleName, mig.Name)
+	staged := make(map[string][]sdk.Migration, len(batch))
+	for _, group := range batch {
+		if strings.TrimSpace(group.Module) == "" {
+			return fmt.Errorf("migration module name is required")
 		}
-		mig.Module = moduleName
-		m.pending[moduleName] = append(m.pending[moduleName], mig)
+		if _, exists := staged[group.Module]; exists {
+			return fmt.Errorf("migration batch contains module %q twice", group.Module)
+		}
+		migrations := slices.Concat(m.pending[group.Module], group.Migrations)
+		if err := Validate(migrations); err != nil {
+			return fmt.Errorf("module %s: %w", group.Module, err)
+		}
+		staged[group.Module] = migrations
+	}
+
+	for _, group := range batch {
+		if _, seen := m.pending[group.Module]; !seen {
+			m.order = append(m.order, group.Module)
+		}
+		m.pending[group.Module] = staged[group.Module]
 	}
 	return nil
 }
@@ -52,14 +88,8 @@ func (m *Migrator) ApplyAll() error {
 		return err
 	}
 
-	modules := make([]string, 0, len(m.pending))
-	for mod := range m.pending {
-		modules = append(modules, mod)
-	}
-	sort.Strings(modules)
-
-	for _, mod := range modules {
-		migs := m.pending[mod]
+	for _, mod := range m.order {
+		migs := slices.Clone(m.pending[mod])
 		sort.Slice(migs, func(i, j int) bool {
 			return migs[i].Version < migs[j].Version
 		})
@@ -68,16 +98,14 @@ func (m *Migrator) ApplyAll() error {
 		if err != nil {
 			return err
 		}
-
 		for _, mig := range migs {
 			if applied[mig.Version] {
 				continue
 			}
-			if err := m.applyOne(mig); err != nil {
+			if err := m.applyOne(mod, mig); err != nil {
 				return fmt.Errorf("apply migration %s/%d (%s): %w",
-					mig.Module, mig.Version, mig.Name, err)
+					mod, mig.Version, mig.Name, err)
 			}
-			log.Printf("migration applied: %s/%d %s", mig.Module, mig.Version, mig.Name)
 		}
 	}
 	return nil
@@ -85,14 +113,14 @@ func (m *Migrator) ApplyAll() error {
 
 func (m *Migrator) ensureMigrationsTable() error {
 	_, err := m.db.Exec(`
-        CREATE TABLE IF NOT EXISTS schema_migrations (
-            module     TEXT NOT NULL,
-            version    INT  NOT NULL,
-            name       TEXT NOT NULL,
-            applied_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-            PRIMARY KEY (module, version)
-        )
-    `)
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			module     TEXT NOT NULL,
+			version    INT  NOT NULL,
+			name       TEXT NOT NULL,
+			applied_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+			PRIMARY KEY (module, version)
+		)
+	`)
 	return err
 }
 
@@ -115,7 +143,7 @@ func (m *Migrator) appliedVersions(module string) (map[int]bool, error) {
 	return out, rows.Err()
 }
 
-func (m *Migrator) applyOne(mig Migration) error {
+func (m *Migrator) applyOne(module string, mig sdk.Migration) error {
 	tx, err := m.db.Begin()
 	if err != nil {
 		return err
@@ -127,10 +155,9 @@ func (m *Migrator) applyOne(mig Migration) error {
 	}
 	if _, err := tx.Exec(
 		`INSERT INTO schema_migrations (module, version, name) VALUES ($1, $2, $3)`,
-		mig.Module, mig.Version, mig.Name,
+		module, mig.Version, mig.Name,
 	); err != nil {
 		return fmt.Errorf("record migration: %w", err)
 	}
-
 	return tx.Commit()
 }

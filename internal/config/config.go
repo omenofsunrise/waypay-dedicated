@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/joho/godotenv"
@@ -13,6 +14,10 @@ type Config struct {
 	DatabaseURL string
 	HTTPAddr    string
 	LogLevel    string
+
+	AuthIssuer        string
+	AuthAudience      string
+	AuthPublicKeyFile string
 
 	DBMaxOpenConns    int
 	DBMaxIdleConns    int
@@ -27,6 +32,10 @@ func Load() (*Config, error) {
 		HTTPAddr:    getEnvDefault("HTTP_ADDR", ":8080"),
 		LogLevel:    getEnvDefault("LOG_LEVEL", "info"),
 
+		AuthIssuer:        os.Getenv("AUTH_ISSUER"),
+		AuthAudience:      os.Getenv("AUTH_AUDIENCE"),
+		AuthPublicKeyFile: os.Getenv("AUTH_PUBLIC_KEY_FILE"),
+
 		DBMaxOpenConns:    getEnvIntDefault("DB_MAX_OPEN_CONNS", 25),
 		DBMaxIdleConns:    getEnvIntDefault("DB_MAX_IDLE_CONNS", 5),
 		DBConnMaxLifetime: getEnvDurationDefault("DB_CONN_MAX_LIFETIME", 5*time.Minute),
@@ -34,6 +43,11 @@ func Load() (*Config, error) {
 
 	if cfg.DatabaseURL == "" {
 		return nil, fmt.Errorf("DATABASE_URL is required")
+	}
+	if strings.TrimSpace(cfg.AuthIssuer) == "" ||
+		strings.TrimSpace(cfg.AuthAudience) == "" ||
+		strings.TrimSpace(cfg.AuthPublicKeyFile) == "" {
+		return nil, fmt.Errorf("AUTH_ISSUER, AUTH_AUDIENCE and AUTH_PUBLIC_KEY_FILE are required")
 	}
 
 	return cfg, nil

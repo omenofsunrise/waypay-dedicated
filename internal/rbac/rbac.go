@@ -1,5 +1,10 @@
 package rbac
 
+const (
+	InstanceAdmin    = "admin"
+	ManageExtensions = "extensions.manage"
+)
+
 type User struct {
 	ID          string
 	Roles       []string
@@ -16,7 +21,9 @@ type Engine struct {
 }
 
 func NewEngine() *Engine {
-	return &Engine{roles: map[string]Role{}}
+	return &Engine{roles: map[string]Role{
+		InstanceAdmin: {Name: InstanceAdmin, Permissions: []string{ManageExtensions}},
+	}}
 }
 
 func (e *Engine) AddRole(r Role) {
@@ -31,6 +38,9 @@ func (e *Engine) HasRole(name string) bool {
 }
 
 func (e *Engine) Can(u User, perm string) bool {
+	if perm == ManageExtensions {
+		return contains(u.Roles, InstanceAdmin)
+	}
 	if contains(u.Permissions, perm) {
 		return true
 	}

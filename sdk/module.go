@@ -1,6 +1,7 @@
 package sdk
 
 import (
+	"context"
 	"database/sql"
 	"net/http"
 )
@@ -13,6 +14,7 @@ type Module interface {
 type Manifest struct {
 	Name        string
 	Version     string
+	DependsOn   []string
 	Permissions []Permission
 	Roles       []Role
 }
@@ -28,10 +30,12 @@ type Role struct {
 }
 
 type Context struct {
-	RegisterRoute func(Route)
-	Log           func(msg string, args ...any)
-	DB            *sql.DB // all modules are trusted for now (Not AI generated)
-	Migrations    MigrationRunner
+	DB         *sql.DB
+	Log        func(msg string, args ...any)
+	Migrations MigrationRunner
+
+	RegisterRoute  func(Route) error
+	RegisterWorker func(Worker) error
 }
 
 type Route struct {
@@ -39,4 +43,9 @@ type Route struct {
 	Path         string
 	RequiredPerm string
 	Handler      http.HandlerFunc
+}
+
+type Worker struct {
+	Name string
+	Run  func(ctx context.Context) error
 }

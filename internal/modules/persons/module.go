@@ -66,7 +66,9 @@ func (m *Module) Register(ctx *sdk.Context) error {
 		{Method: http.MethodDelete, Path: "/persons/{id}", RequiredPerm: PermDelete, Handler: m.handleDelete},
 	}
 	for _, rt := range routes {
-		ctx.RegisterRoute(rt)
+		if err := ctx.RegisterRoute(rt); err != nil {
+			return fmt.Errorf("register %s %s: %w", rt.Method, rt.Path, err)
+		}
 	}
 	return nil
 }
