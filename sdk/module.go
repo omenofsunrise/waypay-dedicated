@@ -6,6 +6,8 @@ import (
 	"net/http"
 )
 
+const ExtensionAPIVersion = "1.0.0"
+
 type Module interface {
 	Manifest() Manifest
 	Register(ctx *Context) error

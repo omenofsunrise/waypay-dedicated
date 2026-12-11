@@ -1,0 +1,139 @@
+package extensions
+
+import (
+	"fmt"
+	"regexp"
+	"runtime"
+	"strings"
+
+	"golang.org/x/mod/semver"
+)
+
+const formatVersion = 1
+
+var (
+	identifier     = regexp.MustCompile(`^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)*$`)
+	versionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+($|[-+])`)
+	migrationPath  = regexp.MustCompile(`^migrations/[a-zA-Z0-9_-]+\.sql$`)
+	digestPattern  = regexp.MustCompile(`^[0-9a-f]{64}$`)
+)
+
+type Platform struct {
+	OS   string `json:"os"`
+	Arch string `json:"arch"`
+}
+
+func HostPlatform() Platform {
+	return Platform{OS: runtime.GOOS, Arch: runtime.GOARCH}
+}
+
+func (p Platform) String() string {
+	return p.OS + "/" + p.Arch
+}
+
+func (p Platform) supported() bool {
+	return (p.OS == "linux" || p.OS == "darwin" || p.OS == "windows") &&
+		(p.Arch == "amd64" || p.Arch == "arm64")
+}
+
+type Migration struct {
+	Version int    `json:"version"`
+	Path    string `json:"path"`
+}
+
+type Manifest struct {
+	Format      int               `json:"format"`
+	ID          string            `json:"id"`
+	Version     string            `json:"version"`
+	KernelAPI   string            `json:"kernel_api"`
+	Platform    Platform          `json:"platform"`
+	Requires    map[string]string `json:"requires"`
+	Conflicts   map[string]string `json:"conflicts"`
+	Permissions []string          `json:"permissions"`
+	Migrations  []Migration       `json:"migrations"`
+	Files       map[string]string `json:"files,omitempty"`
+}
+
+func validVersion(version string) bool {
+	return versionPattern.MatchString(version) && semver.IsValid("v"+version)
+}
+
+func rangeMatches(constraint, version string) (bool, error) {
+	if constraint == "*" {
+		return true, nil
+	}
+	terms := strings.Fields(constraint)
+	if len(terms) == 0 {
+		return false, fmt.Errorf("empty version range")
+	}
+	matches := true
+	for _, term := range terms {
+		value := strings.TrimLeft(term, "<>=")
+		if !validVersion(value) {
+			return false, fmt.Errorf("invalid version in range %q", constraint)
+		}
+		comparison := semver.Compare("v"+version, "v"+value)
+		switch term[:len(term)-len(value)] {
+		case "", "=":
+			matches = matches && comparison == 0
+		case ">":
+			matches = matches && comparison > 0
+		case ">=":
+			matches = matches && comparison >= 0
+		case "<":
+			matches = matches && comparison < 0
+		case "<=":
+			matches = matches && comparison <= 0
+		default:
+			return false, fmt.Errorf("invalid operator in range %q", constraint)
+		}
+	}
+	return matches, nil
+}
+
+func (m Manifest) validate() error {
+	switch {
+	case m.Format != formatVersion:
+		return fmt.Errorf("unsupported package format %d", m.Format)
+	case !identifier.MatchString(m.ID):
+		return fmt.Errorf("invalid extension id %q", m.ID)
+	case !validVersion(m.Version):
+		return fmt.Errorf("invalid extension version %q", m.Version)
+	case !m.Platform.supported():
+		return fmt.Errorf("unsupported extension platform %s", m.Platform)
+	}
+	if _, err := rangeMatches(m.KernelAPI, "1.0.0"); err != nil {
+		return fmt.Errorf("kernel_api: %w", err)
+	}
+	for _, relations := range []map[string]string{m.Requires, m.Conflicts} {
+		for id, constraint := range relations {
+			if id == m.ID || !identifier.MatchString(id) {
+				return fmt.Errorf("invalid related extension id %q", id)
+			}
+			if _, err := rangeMatches(constraint, "1.0.0"); err != nil {
+				return fmt.Errorf("extension %s: %w", id, err)
+			}
+		}
+	}
+	permissions := make(map[string]bool)
+	for _, permission := range m.Permissions {
+		if !identifier.MatchString(permission) || permissions[permission] || permission == "extensions.manage" {
+			return fmt.Errorf("invalid or duplicate requested permission %q", permission)
+		}
+		permissions[permission] = true
+	}
+
+	versions := make(map[int]bool)
+	paths := make(map[string]bool)
+	for _, migration := range m.Migrations {
+		if migration.Version <= 0 || versions[migration.Version] {
+			return fmt.Errorf("invalid or duplicate migration version %d", migration.Version)
+		}
+		if !migrationPath.MatchString(migration.Path) || paths[migration.Path] {
+			return fmt.Errorf("invalid or duplicate migration path %q", migration.Path)
+		}
+		versions[migration.Version] = true
+		paths[migration.Path] = true
+	}
+	return nil
+}

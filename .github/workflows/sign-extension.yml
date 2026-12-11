@@ -1,0 +1,65 @@
+name: Build and sign extension
+
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Repository-relative module directory containing manifest.json and a Go main package
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  sign:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    environment: extension-signing
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build module and packager
+        env:
+          PACKAGE_SOURCE: ${{ inputs.source }}
+        run: |
+          set -euo pipefail
+          [[ "$PACKAGE_SOURCE" =~ ^[a-zA-Z0-9_-]+(/[a-zA-Z0-9_-]+)*$ ]]
+          test -f "$PACKAGE_SOURCE/manifest.json"
+          build_dir="$RUNNER_TEMP/waypay-extension"
+          mkdir -p "$build_dir"
+          target_os=$(jq -er '.platform.os' "$PACKAGE_SOURCE/manifest.json")
+          target_arch=$(jq -er '.platform.arch' "$PACKAGE_SOURCE/manifest.json")
+          case "$target_os/$target_arch" in
+            linux/amd64|linux/arm64|darwin/amd64|darwin/arm64|windows/amd64|windows/arm64) ;;
+            *) echo "Unsupported extension platform"; exit 1 ;;
+          esac
+          go build -o "$build_dir/extension" ./cmd/extension
+          (
+            cd "$PACKAGE_SOURCE"
+            CGO_ENABLED=0 GOOS="$target_os" GOARCH="$target_arch" go build -trimpath -o "$build_dir/module" .
+          )
+      - name: Sign reviewed extension
+        env:
+          PACKAGE_SOURCE: ${{ inputs.source }}
+          EXTENSION_SIGNING_KEY: ${{ secrets.EXTENSION_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$EXTENSION_SIGNING_KEY"
+          umask 077
+          build_dir="$RUNNER_TEMP/waypay-extension"
+          key_file=$(mktemp "$RUNNER_TEMP/extension-key.XXXXXX")
+          trap 'rm -f "$key_file"' EXIT
+          printf '%s\n' "$EXTENSION_SIGNING_KEY" > "$key_file"
+          "$build_dir/extension" pack -source "$PACKAGE_SOURCE" -binary "$build_dir/module" \
+            -key "$key_file" -out "$build_dir/extension.wpmod"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed-extension
+          path: ${{ runner.temp }}/waypay-extension/extension.wpmod
+          if-no-files-found: error

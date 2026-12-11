@@ -19,6 +19,9 @@ type Config struct {
 	AuthAudience      string
 	AuthPublicKeyFile string
 
+	ExtensionsDir           string
+	ExtensionsPublicKeyFile string
+
 	DBMaxOpenConns    int
 	DBMaxIdleConns    int
 	DBConnMaxLifetime time.Duration
@@ -36,6 +39,9 @@ func Load() (*Config, error) {
 		AuthAudience:      os.Getenv("AUTH_AUDIENCE"),
 		AuthPublicKeyFile: os.Getenv("AUTH_PUBLIC_KEY_FILE"),
 
+		ExtensionsDir:           strings.TrimSpace(os.Getenv("EXTENSIONS_DIR")),
+		ExtensionsPublicKeyFile: strings.TrimSpace(os.Getenv("EXTENSIONS_PUBLIC_KEY_FILE")),
+
 		DBMaxOpenConns:    getEnvIntDefault("DB_MAX_OPEN_CONNS", 25),
 		DBMaxIdleConns:    getEnvIntDefault("DB_MAX_IDLE_CONNS", 5),
 		DBConnMaxLifetime: getEnvDurationDefault("DB_CONN_MAX_LIFETIME", 5*time.Minute),
@@ -48,6 +54,9 @@ func Load() (*Config, error) {
 		strings.TrimSpace(cfg.AuthAudience) == "" ||
 		strings.TrimSpace(cfg.AuthPublicKeyFile) == "" {
 		return nil, fmt.Errorf("AUTH_ISSUER, AUTH_AUDIENCE and AUTH_PUBLIC_KEY_FILE are required")
+	}
+	if (cfg.ExtensionsDir == "") != (cfg.ExtensionsPublicKeyFile == "") {
+		return nil, fmt.Errorf("EXTENSIONS_DIR and EXTENSIONS_PUBLIC_KEY_FILE must be configured together")
 	}
 
 	return cfg, nil

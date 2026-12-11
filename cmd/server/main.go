@@ -15,11 +15,11 @@ import (
 
 	"waypay_dedicated/internal/auth"
 	"waypay_dedicated/internal/config"
+	"waypay_dedicated/internal/extensions"
 	"waypay_dedicated/internal/kernel"
 	"waypay_dedicated/internal/migrator"
-	"waypay_dedicated/internal/modules/persons"
+	"waypay_dedicated/internal/modules"
 	"waypay_dedicated/internal/rbac"
-	"waypay_dedicated/sdk"
 )
 
 func main() {
@@ -38,6 +38,22 @@ func main() {
 	authVerifier, err := auth.NewVerifier(publicKey, cfg.AuthIssuer, cfg.AuthAudience)
 	if err != nil {
 		log.Fatal(err)
+	}
+	builtin := modules.Builtin()
+	if cfg.ExtensionsDir != "" {
+		keyData, err := os.ReadFile(cfg.ExtensionsPublicKeyFile)
+		if err != nil {
+			log.Fatalf("read EXTENSIONS_PUBLIC_KEY_FILE: %v", err)
+		}
+		key, err := extensions.PublicKey(keyData)
+		if err != nil {
+			log.Fatalf("extension verification key: %v", err)
+		}
+		lock, err := extensions.Load(cfg.ExtensionsDir, key, extensions.HostPolicy(builtin))
+		if err != nil {
+			log.Fatalf("verify instance extensions: %v", err)
+		}
+		log.Printf("verified %d extensions for %s", len(lock.Extensions), lock.Platform)
 	}
 
 	db, err := sql.Open("pgx", cfg.DatabaseURL)
@@ -58,11 +74,7 @@ func main() {
 	mig := migrator.New(db)
 	k := kernel.New(rbacEngine, mig, db, logger, authVerifier)
 
-	modules := []sdk.Module{
-		persons.New(),
-	}
-
-	if err := k.LoadAll(modules); err != nil {
+	if err := k.LoadAll(builtin); err != nil {
 		log.Fatal(err)
 	}
 
