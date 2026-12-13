@@ -8,13 +8,18 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"waypay_dedicated/sdk"
 )
 
 type Repo struct {
-	db *sql.DB
+	db      *sql.DB
+	publish sdk.PublishEvent
 }
 
-func NewRepo(db *sql.DB) *Repo { return &Repo{db: db} }
+func NewRepo(db *sql.DB, publish sdk.PublishEvent) *Repo {
+	return &Repo{db: db, publish: publish}
+}
 
 func scanPerson(s interface{ Scan(dest ...any) error }) (*Person, error) {
 	var (
@@ -200,14 +205,32 @@ func (r *Repo) Update(ctx context.Context, id string, in UpdateInput) (*Person, 
 		strings.Join(sets, ", "), i, selectColumns,
 	)
 
-	p, err := scanPerson(r.db.QueryRowContext(ctx, q, args...))
+	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	p, err := scanPerson(tx.QueryRowContext(ctx, q, args...))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil && isUniqueViolation(err) {
 		return nil, fmt.Errorf("person with same phone/email already exists")
 	}
-	return p, err
+	if err != nil {
+		return nil, err
+	}
+	payload := struct {
+		PersonID string `json:"person_id"`
+	}{PersonID: p.ID}
+	if err := r.publish(ctx, tx, "persons.updated.v1", payload); err != nil {
+		return nil, fmt.Errorf("publish person update: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return p, nil
 }
 
 func (r *Repo) SoftDelete(ctx context.Context, id string) error {

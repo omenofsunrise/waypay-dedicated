@@ -54,18 +54,31 @@ type HookDeclaration struct {
 	OnError sdk.HookErrorPolicy `json:"on_error"`
 }
 
+type SubscriptionDeclaration struct {
+	Name  string `json:"name"`
+	Event string `json:"event"`
+}
+
+type WorkerDeclaration struct {
+	Name            string `json:"name"`
+	IntervalSeconds int    `json:"interval_seconds"`
+	Singleton       bool   `json:"singleton,omitempty"`
+}
+
 type Manifest struct {
-	Format      int               `json:"format"`
-	ID          string            `json:"id"`
-	Version     string            `json:"version"`
-	KernelAPI   string            `json:"kernel_api"`
-	Platform    Platform          `json:"platform"`
-	Requires    map[string]string `json:"requires"`
-	Conflicts   map[string]string `json:"conflicts"`
-	Hooks       []HookDeclaration `json:"hooks,omitempty"`
-	Permissions []string          `json:"permissions"`
-	Migrations  []Migration       `json:"migrations"`
-	Files       map[string]string `json:"files,omitempty"`
+	Format        int                       `json:"format"`
+	ID            string                    `json:"id"`
+	Version       string                    `json:"version"`
+	KernelAPI     string                    `json:"kernel_api"`
+	Platform      Platform                  `json:"platform"`
+	Requires      map[string]string         `json:"requires"`
+	Conflicts     map[string]string         `json:"conflicts"`
+	Hooks         []HookDeclaration         `json:"hooks,omitempty"`
+	Subscriptions []SubscriptionDeclaration `json:"subscriptions,omitempty"`
+	Workers       []WorkerDeclaration       `json:"workers,omitempty"`
+	Permissions   []string                  `json:"permissions"`
+	Migrations    []Migration               `json:"migrations"`
+	Files         map[string]string         `json:"files,omitempty"`
 }
 
 func validVersion(version string) bool {
@@ -150,6 +163,25 @@ func (m Manifest) validate() error {
 			return fmt.Errorf("invalid or duplicate hook %q for %q", hook.Name, hook.Point)
 		}
 		hookNames[key] = true
+	}
+
+	subscriptions := make(map[string]bool)
+	for _, sub := range m.Subscriptions {
+		owner, valid := sdk.EventOwner(sub.Event)
+		_, dependsOnOwner := m.Requires[owner]
+		if !valid || (owner != m.ID && !dependsOnOwner) || !identifier.MatchString(sub.Name) || subscriptions[sub.Name] {
+			return fmt.Errorf("invalid or duplicate subscription %q for %q", sub.Name, sub.Event)
+		}
+		subscriptions[sub.Name] = true
+	}
+
+	workers := make(map[string]bool)
+	for _, worker := range m.Workers {
+		if !identifier.MatchString(worker.Name) || workers[worker.Name] ||
+			worker.IntervalSeconds <= 0 || worker.IntervalSeconds > math.MaxInt32 {
+			return fmt.Errorf("invalid or duplicate worker %q", worker.Name)
+		}
+		workers[worker.Name] = true
 	}
 
 	versions := make(map[int]bool)

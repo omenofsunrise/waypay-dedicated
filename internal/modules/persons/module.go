@@ -56,7 +56,7 @@ func (m *Module) Register(ctx *sdk.Context) error {
 	if ctx.DB == nil {
 		return fmt.Errorf("persons: ctx.DB is nil")
 	}
-	m.repo = NewRepo(ctx.DB)
+	m.repo = NewRepo(ctx.DB, ctx.PublishEvent)
 	m.log = ctx.Log
 	m.runHooks = ctx.RunHooks
 	if err := ctx.DeclareHook(BeforeUpdateHook); err != nil {

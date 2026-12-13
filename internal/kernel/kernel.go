@@ -1,13 +1,9 @@
 package kernel
 
 import (
-	"context"
 	"database/sql"
-	"errors"
-	"fmt"
 	"net/http"
 	"slices"
-	"sync"
 
 	"waypay_dedicated/internal/auth"
 	"waypay_dedicated/internal/migrator"
@@ -16,17 +12,18 @@ import (
 )
 
 type Kernel struct {
-	mux         *http.ServeMux
-	rbac        *rbac.Engine
-	log         func(string, ...any)
-	routes      []sdk.Route
-	workers     []sdk.Worker
-	hooks       map[string][]sdk.Hook
-	permissions map[string]sdk.Permission
-	modules     map[string]bool
-	db          *sql.DB
-	migrator    *migrator.Migrator
-	auth        *auth.Verifier
+	mux           *http.ServeMux
+	rbac          *rbac.Engine
+	log           func(string, ...any)
+	routes        []sdk.Route
+	workers       []sdk.Worker
+	subscriptions []sdk.Subscription
+	hooks         map[string][]sdk.Hook
+	permissions   map[string]sdk.Permission
+	modules       map[string]bool
+	db            *sql.DB
+	migrator      *migrator.Migrator
+	auth          *auth.Verifier
 }
 
 func New(
@@ -55,36 +52,6 @@ func New(
 
 func (k *Kernel) BuildMux() *http.ServeMux {
 	return k.mux
-}
-
-func (k *Kernel) RunWorkers(ctx context.Context) {
-	if len(k.workers) == 0 {
-		<-ctx.Done()
-		return
-	}
-	var wg sync.WaitGroup
-	for _, w := range k.workers {
-		w := w
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			defer func() {
-				if r := recover(); r != nil {
-					k.log("worker panic", "name", w.Name, "panic", fmt.Sprint(r))
-				}
-			}()
-			k.log("worker started", "name", w.Name)
-			err := w.Run(ctx)
-			switch {
-			case err == nil, errors.Is(err, context.Canceled):
-				k.log("worker stopped", "name", w.Name)
-			default:
-				k.log("worker error", "name", w.Name, "err", err.Error())
-			}
-		}()
-	}
-	<-ctx.Done()
-	wg.Wait()
 }
 
 func (k *Kernel) Routes() []sdk.Route   { return slices.Clone(k.routes) }

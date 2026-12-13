@@ -87,7 +87,9 @@ func (access ExtensionAccess) validateRoles(ctx context.Context, conn *sql.Conn)
 func (g SQLGrant) validate() error {
 	if !sqlIdentifier.MatchString(g.Schema) || !sqlIdentifier.MatchString(g.Table) ||
 		strings.HasPrefix(g.Schema, "pg_") || g.Schema == "information_schema" ||
-		g.Table == "schema_migrations" || g.Table == "extension_sql_grants" {
+		g.Table == "schema_migrations" || g.Table == "extension_sql_grants" ||
+		g.Table == "event_outbox" || g.Table == "event_subscriptions" ||
+		g.Table == "event_deliveries" || g.Table == "worker_leases" {
 		return fmt.Errorf("invalid grant target %s.%s", g.Schema, g.Table)
 	}
 	switch g.Privilege {

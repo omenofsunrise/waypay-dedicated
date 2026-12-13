@@ -100,6 +100,9 @@ func main() {
 	if err := mig.ApplyWithAccess(ctx, extensionAccess); err != nil {
 		log.Fatal(err)
 	}
+	if err := k.PrepareBackground(ctx); err != nil {
+		log.Fatalf("prepare events and workers: %v", err)
+	}
 
 	srv := &http.Server{
 		Addr:    cfg.HTTPAddr,
@@ -133,8 +136,13 @@ func main() {
 	defer cancel()
 	if err := srv.Shutdown(shutCtx); err != nil {
 		log.Printf("http shutdown: %v", err)
+		_ = srv.Close()
 	}
 
-	<-workersDone
+	select {
+	case <-workersDone:
+	case <-shutCtx.Done():
+		log.Fatal("worker shutdown deadline exceeded")
+	}
 	log.Println("shutdown complete")
 }

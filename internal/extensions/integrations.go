@@ -15,16 +15,20 @@ import (
 	"strings"
 	"time"
 
+	"waypay_dedicated/internal/background"
 	"waypay_dedicated/internal/migrator"
 	"waypay_dedicated/sdk"
 )
 
 type Integration struct {
-	HookURL            string                             `json:"hook_url,omitempty"`
-	HookTokenFile      string                             `json:"hook_token_file,omitempty"`
-	SQLRole            string                             `json:"sql_role,omitempty"`
-	SQLGrants          []migrator.SQLGrant                `json:"sql_grants,omitempty"`
-	MigrationApprovals map[int]migrator.MigrationApproval `json:"migration_approvals,omitempty"`
+	HookURL             string                             `json:"hook_url,omitempty"`
+	EventURL            string                             `json:"event_url,omitempty"`
+	WorkerURL           string                             `json:"worker_url,omitempty"`
+	BackgroundTokenFile string                             `json:"background_token_file,omitempty"`
+	HookTokenFile       string                             `json:"hook_token_file,omitempty"`
+	SQLRole             string                             `json:"sql_role,omitempty"`
+	SQLGrants           []migrator.SQLGrant                `json:"sql_grants,omitempty"`
+	MigrationApprovals  map[int]migrator.MigrationApproval `json:"migration_approvals,omitempty"`
 }
 
 func LoadIntegrationPolicy(path string) (map[string]Integration, error) {
@@ -57,7 +61,7 @@ func PrepareIntegrations(packages []Package, policy map[string]Integration) ([]s
 	for _, pkg := range packages {
 		id := pkg.Manifest.ID
 		settings := policy[id]
-		module, err := makeHookModule(pkg.Manifest, settings)
+		module, err := makeExternalModule(pkg.Manifest, settings)
 		if err != nil {
 			return nil, nil, migrator.ExtensionAccess{}, fmt.Errorf("extension %s: %w", id, err)
 		}
@@ -81,25 +85,52 @@ func PrepareIntegrations(packages []Package, policy map[string]Integration) ([]s
 	return modules, batch, access, nil
 }
 
-type hookModule struct {
-	manifest Manifest
-	endpoint string
-	token    string
+type externalModule struct {
+	manifest               Manifest
+	hooks, events, workers *callback
 }
 
-func makeHookModule(manifest Manifest, local Integration) (*hookModule, error) {
-	module := &hookModule{manifest: manifest}
-	if len(manifest.Hooks) == 0 {
-		return module, nil
+func makeExternalModule(manifest Manifest, local Integration) (*externalModule, error) {
+	module := &externalModule{manifest: manifest}
+	if len(manifest.Hooks) > 0 {
+		hooks, err := newCallback(local.HookURL, local.HookTokenFile, 3*time.Second)
+		if err != nil {
+			return nil, fmt.Errorf("hook_url: %w", err)
+		}
+		module.hooks = hooks
 	}
-	endpoint, err := url.Parse(local.HookURL)
+	if len(manifest.Subscriptions) > 0 {
+		events, err := newCallback(local.EventURL, local.BackgroundTokenFile, 10*time.Second)
+		if err != nil {
+			return nil, fmt.Errorf("event_url: %w", err)
+		}
+		module.events = events
+	}
+	if len(manifest.Workers) > 0 {
+		workers, err := newCallback(local.WorkerURL, local.BackgroundTokenFile, 30*time.Second)
+		if err != nil {
+			return nil, fmt.Errorf("worker_url: %w", err)
+		}
+		module.workers = workers
+	}
+	return module, nil
+}
+
+type callback struct {
+	endpoint string
+	token    string
+	client   *http.Client
+}
+
+func newCallback(rawURL, tokenFile string, timeout time.Duration) (*callback, error) {
+	endpoint, err := url.Parse(rawURL)
 	if err != nil || endpoint.Hostname() == "" || endpoint.User != nil || endpoint.Fragment != "" || endpoint.RawQuery != "" ||
 		(endpoint.Scheme != "https" && !(endpoint.Scheme == "http" && net.ParseIP(endpoint.Hostname()).IsLoopback())) {
-		return nil, fmt.Errorf("hook_url must be HTTPS or HTTP on a loopback IP")
+		return nil, fmt.Errorf("callback URL must be HTTPS or HTTP on a loopback IP")
 	}
-	module.endpoint = endpoint.String()
-	if local.HookTokenFile != "" {
-		file, err := os.Open(local.HookTokenFile)
+	c := &callback{endpoint: endpoint.String()}
+	if tokenFile != "" {
+		file, err := os.Open(tokenFile)
 		if err != nil {
 			return nil, err
 		}
@@ -108,36 +139,59 @@ func makeHookModule(manifest Manifest, local Integration) (*hookModule, error) {
 		if err != nil {
 			return nil, err
 		}
-		module.token = strings.TrimSpace(string(data))
-		if module.token == "" || strings.ContainsAny(module.token, " \t\r\n") {
-			return nil, fmt.Errorf("invalid hook token")
+		c.token = strings.TrimSpace(string(data))
+		if c.token == "" || strings.ContainsAny(c.token, " \t\r\n") {
+			return nil, fmt.Errorf("invalid callback token")
 		}
 	}
-	return module, nil
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	c.client = &http.Client{
+		Transport: transport, Timeout: timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	return c, nil
 }
 
-func (m *hookModule) Manifest() sdk.Manifest {
+func (m *externalModule) Manifest() sdk.Manifest {
 	return sdk.Manifest{
 		Name: m.manifest.ID, Version: m.manifest.Version,
 		DependsOn: slices.Sorted(maps.Keys(m.manifest.Requires)),
 	}
 }
 
-func (m *hookModule) Register(ctx *sdk.Context) error {
-	if len(m.manifest.Hooks) == 0 {
-		return nil
-	}
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = nil
-	client := &http.Client{
-		Transport: transport, Timeout: 3 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
+func (m *externalModule) Register(ctx *sdk.Context) error {
 	for _, hook := range m.manifest.Hooks {
 		if err := ctx.RegisterHook(sdk.Hook{
 			Name: hook.Name, Point: hook.Point, Order: hook.Order, OnError: hook.OnError,
 			Handle: func(ctx context.Context, data json.RawMessage) (json.RawMessage, error) {
-				return m.callHook(ctx, client, hook, data)
+				return m.callHook(ctx, hook, data)
+			},
+		}); err != nil {
+			return err
+		}
+	}
+	for _, sub := range m.manifest.Subscriptions {
+		if err := ctx.RegisterSubscription(sdk.Subscription{
+			Name: sub.Name, Event: sub.Event,
+			Handle: func(ctx context.Context, event sdk.Event) error {
+				body, err := json.Marshal(event)
+				if err != nil {
+					return err
+				}
+				return m.events.accept(ctx, body, map[string]string{
+					"Idempotency-Key": event.ID, "X-WayPay-Subscription": m.manifest.ID + "/" + sub.Name,
+				})
+			},
+		}); err != nil {
+			return err
+		}
+	}
+	for _, worker := range m.manifest.Workers {
+		if err := ctx.RegisterWorker(sdk.Worker{
+			Name: worker.Name, Singleton: worker.Singleton,
+			Run: func(ctx context.Context) error {
+				return m.runWorker(ctx, worker)
 			},
 		}); err != nil {
 			return err
@@ -146,18 +200,10 @@ func (m *hookModule) Register(ctx *sdk.Context) error {
 	return nil
 }
 
-func (m *hookModule) callHook(ctx context.Context, client *http.Client, hook HookDeclaration, data json.RawMessage) (json.RawMessage, error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, m.endpoint, bytes.NewReader(data))
-	if err != nil {
-		return nil, err
-	}
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("X-WayPay-Hook", hook.Point)
-	request.Header.Set("X-WayPay-Hook-Name", hook.Name)
-	if m.token != "" {
-		request.Header.Set("Authorization", "Bearer "+m.token)
-	}
-	response, err := client.Do(request)
+func (m *externalModule) callHook(ctx context.Context, hook HookDeclaration, data json.RawMessage) (json.RawMessage, error) {
+	response, err := m.hooks.post(ctx, data, map[string]string{
+		"X-WayPay-Hook": hook.Point, "X-WayPay-Hook-Name": hook.Name,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -169,4 +215,50 @@ func (m *hookModule) callHook(ctx context.Context, client *http.Client, hook Hoo
 		return nil, fmt.Errorf("hook returned HTTP %d", response.StatusCode)
 	}
 	return readLimited(response.Body, 1<<20)
+}
+
+func (m *externalModule) runWorker(ctx context.Context, worker WorkerDeclaration) error {
+	id := m.manifest.ID + "/" + worker.Name
+	body, err := json.Marshal(struct {
+		Worker string `json:"worker"`
+	}{Worker: id})
+	if err != nil {
+		return err
+	}
+	for ctx.Err() == nil {
+		if err := m.workers.accept(ctx, body, nil); err != nil {
+			return err
+		}
+		if err := background.Wait(ctx, time.Duration(worker.IntervalSeconds)*time.Second); err != nil {
+			return err
+		}
+	}
+	return ctx.Err()
+}
+
+func (c *callback) accept(ctx context.Context, data []byte, headers map[string]string) error {
+	response, err := c.post(ctx, data, headers)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return fmt.Errorf("callback returned HTTP %d", response.StatusCode)
+	}
+	return nil
+}
+
+func (c *callback) post(ctx context.Context, data []byte, headers map[string]string) (*http.Response, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	for name, value := range headers {
+		request.Header.Set(name, value)
+	}
+	if c.token != "" {
+		request.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	return c.client.Do(request)
 }

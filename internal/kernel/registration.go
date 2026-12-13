@@ -2,6 +2,7 @@ package kernel
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"waypay_dedicated/internal/background"
 	"waypay_dedicated/internal/migrator"
 	"waypay_dedicated/internal/rbac"
 	"waypay_dedicated/sdk"
@@ -51,6 +53,11 @@ func (k *Kernel) LoadAll(modules []sdk.Module) error {
 	roles := make(map[string]rbac.Role)
 	routes := slices.Clone(k.routes)
 	workers := slices.Clone(k.workers)
+	subscriptions := slices.Clone(k.subscriptions)
+	subscriptionNames := make(map[string]bool, len(subscriptions))
+	for _, sub := range subscriptions {
+		subscriptionNames[sub.Name] = true
+	}
 	workerNames := make(map[string]bool, len(workers))
 	for _, worker := range workers {
 		workerNames[worker.Name] = true
@@ -162,15 +169,37 @@ func (k *Kernel) LoadAll(modules []sdk.Module) error {
 				}
 				return k.runHooks(ctx, point, data, validate)
 			},
+			PublishEvent: func(ctx context.Context, tx *sql.Tx, event string, payload any) error {
+				if owner, ok := sdk.EventOwner(event); !ok || owner != name {
+					return fmt.Errorf("module %s cannot publish event %q", name, event)
+				}
+				return background.Publish(ctx, tx, event, payload)
+			},
+			RegisterSubscription: func(sub sdk.Subscription) (err error) {
+				defer func() { recordError(err) }()
+				owner, ok := sdk.EventOwner(sub.Event)
+				if !ok || (owner != name && !slices.Contains(item.manifest.DependsOn, owner)) {
+					return fmt.Errorf("module %s has no dependency for event %q", name, sub.Event)
+				}
+				if !backgroundName(name) || !backgroundName(sub.Name) || sub.Handle == nil {
+					return fmt.Errorf("invalid subscription %q", sub.Name)
+				}
+				sub.Name = name + "/" + sub.Name
+				if subscriptionNames[sub.Name] {
+					return fmt.Errorf("duplicate subscription %q", sub.Name)
+				}
+				subscriptionNames[sub.Name] = true
+				subscriptions = append(subscriptions, sub)
+				return nil
+			},
 			RegisterWorker: func(worker sdk.Worker) (err error) {
 				defer func() { recordError(err) }()
-				switch {
-				case strings.TrimSpace(worker.Name) == "":
-					return errors.New("worker name is required")
-				case worker.Run == nil:
-					return fmt.Errorf("worker %q has nil Run", worker.Name)
-				case workerNames[worker.Name]:
-					return fmt.Errorf("worker %q already registered", worker.Name)
+				if !backgroundName(name) || !backgroundName(worker.Name) || worker.Run == nil {
+					return fmt.Errorf("invalid worker %q", worker.Name)
+				}
+				worker.Name = name + "/" + worker.Name
+				if workerNames[worker.Name] {
+					return fmt.Errorf("duplicate worker %q", worker.Name)
 				}
 				workerNames[worker.Name] = true
 				workers = append(workers, worker)
@@ -207,6 +236,7 @@ func (k *Kernel) LoadAll(modules []sdk.Module) error {
 		}
 	}
 	k.mux, k.permissions, k.routes, k.workers, k.hooks = mux, permissions, routes, workers, hooks
+	k.subscriptions = subscriptions
 	for _, name := range order {
 		k.modules[name] = true
 		k.log("module registered", "name", name, "version", byName[name].manifest.Version)
