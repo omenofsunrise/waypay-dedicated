@@ -7,11 +7,12 @@ import (
 )
 
 type Migration struct {
-	Version int
-	Name    string
-	UpSQL   string
-	DownSQL string
-	After   []string
+	Version      int
+	Name         string
+	UpSQL        string
+	DownSQL      string
+	After        []string
+	SchemaOwners []string
 }
 
 type MigrationID struct {

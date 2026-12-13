@@ -1,21 +1,26 @@
 package persons
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"waypay_dedicated/sdk"
 )
 
 const (
-	PermRead   = "persons.read"
-	PermCreate = "persons.create"
-	PermUpdate = "persons.update"
-	PermDelete = "persons.delete"
+	PermRead         = "persons.read"
+	PermCreate       = "persons.create"
+	PermUpdate       = "persons.update"
+	PermDelete       = "persons.delete"
+	UpdateCommand    = "persons.v1.UpdatePerson"
+	BeforeUpdateHook = "persons.v1.BeforeUpdate"
 )
 
 type Module struct {
-	repo *Repo
-	log  func(msg string, args ...any)
+	repo     *Repo
+	log      func(msg string, args ...any)
+	runHooks func(context.Context, string, json.RawMessage, func(json.RawMessage) error) (json.RawMessage, error)
 }
 
 func New() sdk.Module { return &Module{} }
@@ -53,6 +58,15 @@ func (m *Module) Register(ctx *sdk.Context) error {
 	}
 	m.repo = NewRepo(ctx.DB)
 	m.log = ctx.Log
+	m.runHooks = ctx.RunHooks
+	if err := ctx.DeclareHook(BeforeUpdateHook); err != nil {
+		return err
+	}
+	if err := ctx.RegisterCommand(sdk.Command{
+		Name: UpdateCommand, RequiredPerm: PermUpdate, Handler: m.handleUpdateCommand,
+	}); err != nil {
+		return err
+	}
 
 	if err := ctx.Migrations.Register(migrations()...); err != nil {
 		return fmt.Errorf("persons: register migrations: %w", err)

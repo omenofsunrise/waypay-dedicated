@@ -19,7 +19,6 @@ func NewRepo(db *sql.DB) *Repo { return &Repo{db: db} }
 func scanPerson(s interface{ Scan(dest ...any) error }) (*Person, error) {
 	var (
 		p        Person
-		ptype    string
 		phone    sql.NullString
 		email    sql.NullString
 		birth    sql.NullString
@@ -28,7 +27,6 @@ func scanPerson(s interface{ Scan(dest ...any) error }) (*Person, error) {
 	)
 	err := s.Scan(
 		&p.ID,
-		&ptype,
 		&p.FullName,
 		&phone,
 		&email,

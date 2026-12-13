@@ -15,6 +15,7 @@ type step struct {
 	sql      string
 	checksum string
 	after    []sdk.MigrationID
+	owners   []string
 }
 
 func (m *Migrator) plan(applied map[sdk.MigrationID]sql.NullString) ([]step, error) {
@@ -34,6 +35,9 @@ func (m *Migrator) plan(applied map[sdk.MigrationID]sql.NullString) ([]step, err
 			task := step{
 				id: id, name: migration.Name, sql: migration.UpSQL,
 				checksum: fmt.Sprintf("%x", sha256.Sum256([]byte(migration.UpSQL))),
+			}
+			if m.external[module] {
+				task.owners = append([]string{module, "database-owner"}, migration.SchemaOwners...)
 			}
 			if recorded, exists := applied[id]; exists {
 				if !recorded.Valid {

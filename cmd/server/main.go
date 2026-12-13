@@ -40,7 +40,9 @@ func main() {
 		log.Fatal(err)
 	}
 	builtin := modules.Builtin()
+	active := builtin
 	var extensionMigrations []migrator.ModuleMigrations
+	var extensionAccess migrator.ExtensionAccess
 	if cfg.ExtensionsDir != "" {
 		keyData, err := os.ReadFile(cfg.ExtensionsPublicKeyFile)
 		if err != nil {
@@ -50,11 +52,20 @@ func main() {
 		if err != nil {
 			log.Fatalf("extension verification key: %v", err)
 		}
-		lock, batch, err := extensions.LoadForStartup(cfg.ExtensionsDir, key, extensions.HostPolicy(builtin))
+		lock, packages, err := extensions.LoadForStartup(cfg.ExtensionsDir, key, extensions.HostPolicy(builtin))
 		if err != nil {
 			log.Fatalf("verify instance extensions: %v", err)
 		}
-		extensionMigrations = batch
+		policy, err := extensions.LoadIntegrationPolicy(cfg.ExtensionPolicyFile)
+		if err != nil {
+			log.Fatalf("load extension policy: %v", err)
+		}
+		linked, batch, access, err := extensions.PrepareIntegrations(packages, policy)
+		if err != nil {
+			log.Fatalf("prepare extension integrations: %v", err)
+		}
+		active = append(active, linked...)
+		extensionMigrations, extensionAccess = batch, access
 		log.Printf("verified %d extensions for %s", len(lock.Extensions), lock.Platform)
 	}
 
@@ -80,13 +91,13 @@ func main() {
 	mig := migrator.New(db)
 	k := kernel.New(rbacEngine, mig, db, logger, authVerifier)
 
-	if err := k.LoadAll(builtin); err != nil {
+	if err := k.LoadAll(active); err != nil {
 		log.Fatal(err)
 	}
 	if err := mig.RegisterBatch(extensionMigrations); err != nil {
 		log.Fatal(err)
 	}
-	if err := mig.ApplyAll(ctx); err != nil {
+	if err := mig.ApplyWithAccess(ctx, extensionAccess); err != nil {
 		log.Fatal(err)
 	}
 

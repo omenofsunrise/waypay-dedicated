@@ -13,7 +13,11 @@ import (
 
 const migrationLock int64 = 0x5741595041594d47
 
-func (m *Migrator) ApplyAll(ctx context.Context) (err error) {
+func (m *Migrator) ApplyAll(ctx context.Context) error {
+	return m.ApplyWithAccess(ctx, ExtensionAccess{})
+}
+
+func (m *Migrator) ApplyWithAccess(ctx context.Context, access ExtensionAccess) (err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -51,10 +55,19 @@ func (m *Migrator) ApplyAll(ctx context.Context) (err error) {
 	if err != nil {
 		return err
 	}
+	if err := access.approve(plan); err != nil {
+		return err
+	}
+	if err := access.validateRoles(ctx, conn); err != nil {
+		return fmt.Errorf("validate extension SQL roles: %w", err)
+	}
 	for _, task := range plan {
 		if err := applyStep(ctx, conn, task); err != nil {
 			return fmt.Errorf("apply migration %s (%s): %w", task.id, task.name, err)
 		}
+	}
+	if err := reconcileGrants(ctx, conn, access.Grants); err != nil {
+		return fmt.Errorf("reconcile extension SQL grants: %w", err)
 	}
 	return nil
 }

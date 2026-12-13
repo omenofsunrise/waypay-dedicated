@@ -3,6 +3,7 @@ package sdk
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"net/http"
 )
 
@@ -36,8 +37,12 @@ type Context struct {
 	Log        func(msg string, args ...any)
 	Migrations MigrationRunner
 
-	RegisterRoute  func(Route) error
-	RegisterWorker func(Worker) error
+	RegisterRoute   func(Route) error
+	RegisterWorker  func(Worker) error
+	RegisterCommand func(Command) error
+	DeclareHook     func(string) error
+	RegisterHook    func(Hook) error
+	RunHooks        func(context.Context, string, json.RawMessage, func(json.RawMessage) error) (json.RawMessage, error)
 }
 
 type Route struct {

@@ -216,7 +216,7 @@ func verify(archive []byte, key ed25519.PublicKey, collectMigrations bool) (Pack
 		total += len(sql)
 		if collectMigrations {
 			migrations = append(migrations, sdk.Migration{
-				Version: migration.Version, Name: migration.Path, UpSQL: string(sql), After: migration.After,
+				Version: migration.Version, Name: migration.Path, UpSQL: string(sql), After: migration.After, SchemaOwners: migration.SchemaOwners,
 			})
 		}
 	}

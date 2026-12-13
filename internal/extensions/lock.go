@@ -11,7 +11,6 @@ import (
 	"slices"
 	"sort"
 
-	"waypay_dedicated/internal/migrator"
 	"waypay_dedicated/sdk"
 )
 
@@ -49,11 +48,11 @@ func Load(directory string, key ed25519.PublicKey, policy Policy) (Lock, error) 
 	return lock, err
 }
 
-func LoadForStartup(directory string, key ed25519.PublicKey, policy Policy) (Lock, []migrator.ModuleMigrations, error) {
+func LoadForStartup(directory string, key ed25519.PublicKey, policy Policy) (Lock, []Package, error) {
 	return load(directory, key, policy, true)
 }
 
-func load(directory string, key ed25519.PublicKey, policy Policy, collectMigrations bool) (Lock, []migrator.ModuleMigrations, error) {
+func load(directory string, key ed25519.PublicKey, policy Policy, collectMigrations bool) (Lock, []Package, error) {
 	root, err := os.OpenRoot(directory)
 	if err != nil {
 		return Lock{}, nil, err
@@ -96,13 +95,7 @@ func load(directory string, key ed25519.PublicKey, policy Policy, collectMigrati
 	if err := policy.validateAndOrder(packages); err != nil {
 		return Lock{}, nil, err
 	}
-	var batch []migrator.ModuleMigrations
-	for _, pkg := range packages {
-		if len(pkg.migrations) > 0 {
-			batch = append(batch, migrator.ModuleMigrations{Module: pkg.Manifest.ID, Migrations: pkg.migrations})
-		}
-	}
-	return lock, batch, nil
+	return lock, packages, nil
 }
 
 func Store(directory string, paths []string, key ed25519.PublicKey, policy Policy) (Lock, error) {

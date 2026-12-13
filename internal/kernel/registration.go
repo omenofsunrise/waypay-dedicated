@@ -1,6 +1,8 @@
 package kernel
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -45,6 +47,7 @@ func (k *Kernel) LoadAll(modules []sdk.Module) error {
 	}
 
 	permissions := maps.Clone(k.permissions)
+	hooks := maps.Clone(k.hooks)
 	roles := make(map[string]rbac.Role)
 	routes := slices.Clone(k.routes)
 	workers := slices.Clone(k.workers)
@@ -96,22 +99,68 @@ func (k *Kernel) LoadAll(modules []sdk.Module) error {
 				registrationErr = err
 			}
 		}
+		registerRoute := func(route sdk.Route) (err error) {
+			defer func() { recordError(err) }()
+			if route.RequiredPerm != "" {
+				if _, exists := permissions[route.RequiredPerm]; !exists {
+					return fmt.Errorf("route %s %s references unknown permission %q", route.Method, route.Path, route.RequiredPerm)
+				}
+			}
+			if err := k.addRoute(mux, route); err != nil {
+				return err
+			}
+			routes = append(routes, route)
+			return nil
+		}
 		ctx := &sdk.Context{
-			DB:         k.db,
-			Log:        k.log,
-			Migrations: migrations,
-			RegisterRoute: func(route sdk.Route) (err error) {
+			DB:            k.db,
+			Log:           k.log,
+			Migrations:    migrations,
+			RegisterRoute: registerRoute,
+			RegisterCommand: func(command sdk.Command) (err error) {
 				defer func() { recordError(err) }()
-				if route.RequiredPerm != "" {
-					if _, exists := permissions[route.RequiredPerm]; !exists {
-						return fmt.Errorf("route %s %s references unknown permission %q", route.Method, route.Path, route.RequiredPerm)
+				if !ownedInteraction(name, command.Name) || command.RequiredPerm == "" {
+					return fmt.Errorf("invalid command %q or missing permission", command.Name)
+				}
+				return registerRoute(sdk.Route{
+					Method: http.MethodPost, Path: "/extensions/commands/" + command.Name,
+					RequiredPerm: command.RequiredPerm, Handler: command.Handler,
+				})
+			},
+			DeclareHook: func(point string) (err error) {
+				defer func() { recordError(err) }()
+				if !ownedInteraction(name, point) {
+					return fmt.Errorf("invalid hook point %q", point)
+				}
+				if _, exists := hooks[point]; exists {
+					return fmt.Errorf("hook point %q already declared", point)
+				}
+				hooks[point] = nil
+				return nil
+			},
+			RegisterHook: func(hook sdk.Hook) (err error) {
+				defer func() { recordError(err) }()
+				existing, exists := hooks[hook.Point]
+				if !exists {
+					return fmt.Errorf("unknown hook point %q", hook.Point)
+				}
+				if hook.Name == "" || strings.Contains(hook.Name, "/") || hook.Handle == nil || !hook.OnError.Valid() {
+					return fmt.Errorf("invalid subscriber %q for hook point %q", hook.Name, hook.Point)
+				}
+				hook.Name = name + "/" + hook.Name
+				for _, old := range existing {
+					if old.Name == hook.Name {
+						return fmt.Errorf("duplicate subscriber %q for hook point %q", hook.Name, hook.Point)
 					}
 				}
-				if err := k.addRoute(mux, route); err != nil {
-					return err
-				}
-				routes = append(routes, route)
+				hooks[hook.Point] = append(slices.Clone(existing), hook)
 				return nil
+			},
+			RunHooks: func(ctx context.Context, point string, data json.RawMessage, validate func(json.RawMessage) error) (json.RawMessage, error) {
+				if !ownedInteraction(name, point) || validate == nil {
+					return nil, fmt.Errorf("cannot run hook point %q", point)
+				}
+				return k.runHooks(ctx, point, data, validate)
 			},
 			RegisterWorker: func(worker sdk.Worker) (err error) {
 				defer func() { recordError(err) }()
@@ -145,7 +194,19 @@ func (k *Kernel) LoadAll(modules []sdk.Module) error {
 	for _, role := range roles {
 		k.rbac.AddRole(role)
 	}
-	k.mux, k.permissions, k.routes, k.workers = mux, permissions, routes, workers
+	for point, registered := range hooks {
+		if len(registered) > 1 {
+			registered = slices.Clone(registered)
+			sort.Slice(registered, func(i, j int) bool {
+				if registered[i].Order == registered[j].Order {
+					return registered[i].Name < registered[j].Name
+				}
+				return registered[i].Order < registered[j].Order
+			})
+			hooks[point] = registered
+		}
+	}
+	k.mux, k.permissions, k.routes, k.workers, k.hooks = mux, permissions, routes, workers, hooks
 	for _, name := range order {
 		k.modules[name] = true
 		k.log("module registered", "name", name, "version", byName[name].manifest.Version)

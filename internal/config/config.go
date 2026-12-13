@@ -20,6 +20,7 @@ type Config struct {
 	AuthPublicKeyFile string
 
 	ExtensionsDir           string
+	ExtensionPolicyFile     string
 	ExtensionsPublicKeyFile string
 
 	DBMaxOpenConns    int
@@ -40,6 +41,7 @@ func Load() (*Config, error) {
 		AuthPublicKeyFile: os.Getenv("AUTH_PUBLIC_KEY_FILE"),
 
 		ExtensionsDir:           strings.TrimSpace(os.Getenv("EXTENSIONS_DIR")),
+		ExtensionPolicyFile:     strings.TrimSpace(os.Getenv("EXTENSIONS_POLICY_FILE")),
 		ExtensionsPublicKeyFile: strings.TrimSpace(os.Getenv("EXTENSIONS_PUBLIC_KEY_FILE")),
 
 		DBMaxOpenConns:    getEnvIntDefault("DB_MAX_OPEN_CONNS", 25),

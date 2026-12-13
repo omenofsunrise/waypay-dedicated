@@ -81,13 +81,29 @@ func (m *Module) handleList(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *Module) handleUpdate(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
 	var in UpdateInput
 	if err := decodeJSON(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json: "+err.Error())
 		return
 	}
-	p, err := m.repo.Update(r.Context(), id, in)
+	m.writeUpdate(w, r, updateRequest{ID: r.PathValue("id"), Patch: &in})
+}
+
+func (m *Module) handleUpdateCommand(w http.ResponseWriter, r *http.Request) {
+	var request updateRequest
+	if err := decodeJSON(r, &request); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json: "+err.Error())
+		return
+	}
+	m.writeUpdate(w, r, request)
+}
+
+func (m *Module) writeUpdate(w http.ResponseWriter, r *http.Request, request updateRequest) {
+	p, err := m.update(r.Context(), request)
+	if errors.Is(err, errUpdateHook) {
+		writeErr(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
 	if errors.Is(err, ErrNotFound) {
 		writeErr(w, http.StatusNotFound, "person not found")
 		return

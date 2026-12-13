@@ -15,6 +15,7 @@ import (
 const formatVersion = 1
 
 var (
+	hookPoint      = regexp.MustCompile(`^(.+)\.v[0-9]+\.[a-zA-Z][a-zA-Z0-9]*$`)
 	identifier     = regexp.MustCompile(`^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)*$`)
 	versionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+($|[-+])`)
 	migrationPath  = regexp.MustCompile(`^migrations/[a-zA-Z0-9_-]+\.sql$`)
@@ -40,9 +41,17 @@ func (p Platform) supported() bool {
 }
 
 type Migration struct {
-	Version int      `json:"version"`
-	Path    string   `json:"path"`
-	After   []string `json:"after,omitempty"`
+	Version      int      `json:"version"`
+	Path         string   `json:"path"`
+	After        []string `json:"after,omitempty"`
+	SchemaOwners []string `json:"schema_owners,omitempty"`
+}
+
+type HookDeclaration struct {
+	Point   string              `json:"point"`
+	Name    string              `json:"name"`
+	Order   int                 `json:"order"`
+	OnError sdk.HookErrorPolicy `json:"on_error"`
 }
 
 type Manifest struct {
@@ -53,6 +62,7 @@ type Manifest struct {
 	Platform    Platform          `json:"platform"`
 	Requires    map[string]string `json:"requires"`
 	Conflicts   map[string]string `json:"conflicts"`
+	Hooks       []HookDeclaration `json:"hooks,omitempty"`
 	Permissions []string          `json:"permissions"`
 	Migrations  []Migration       `json:"migrations"`
 	Files       map[string]string `json:"files,omitempty"`
@@ -127,6 +137,21 @@ func (m Manifest) validate() error {
 		permissions[permission] = true
 	}
 
+	hookNames := make(map[[2]string]bool)
+	for _, hook := range m.Hooks {
+		parts := hookPoint.FindStringSubmatch(hook.Point)
+		if len(parts) != 2 {
+			return fmt.Errorf("invalid hook point %q", hook.Point)
+		}
+		owner := parts[1]
+		key := [2]string{hook.Point, hook.Name}
+		if _, ok := m.Requires[owner]; !ok || !identifier.MatchString(hook.Name) ||
+			!hook.OnError.Valid() || hookNames[key] {
+			return fmt.Errorf("invalid or duplicate hook %q for %q", hook.Name, hook.Point)
+		}
+		hookNames[key] = true
+	}
+
 	versions := make(map[int]bool)
 	paths := make(map[string]bool)
 	for _, migration := range m.Migrations {
@@ -146,6 +171,13 @@ func (m Manifest) validate() error {
 				return fmt.Errorf("migration %d: invalid or duplicate dependency %s", migration.Version, id)
 			}
 			refs[id] = true
+		}
+		owners := make(map[string]bool)
+		for _, owner := range migration.SchemaOwners {
+			if _, ok := m.Requires[owner]; !ok || owners[owner] {
+				return fmt.Errorf("migration %d has invalid or duplicate schema owner %q", migration.Version, owner)
+			}
+			owners[owner] = true
 		}
 		versions[migration.Version] = true
 		paths[migration.Path] = true

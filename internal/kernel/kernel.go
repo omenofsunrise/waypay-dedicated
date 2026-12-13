@@ -21,6 +21,7 @@ type Kernel struct {
 	log         func(string, ...any)
 	routes      []sdk.Route
 	workers     []sdk.Worker
+	hooks       map[string][]sdk.Hook
 	permissions map[string]sdk.Permission
 	modules     map[string]bool
 	db          *sql.DB
@@ -42,6 +43,7 @@ func New(
 		log:      log,
 		mux:      http.NewServeMux(),
 		modules:  map[string]bool{},
+		hooks:    map[string][]sdk.Hook{},
 		auth:     authVerifier,
 		permissions: map[string]sdk.Permission{
 			rbac.ManageExtensions: {

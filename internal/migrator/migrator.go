@@ -13,20 +13,23 @@ import (
 
 type ModuleMigrations struct {
 	Module     string
+	External   bool
 	Migrations []sdk.Migration
 }
 
 type Migrator struct {
-	db      *sql.DB
-	mu      sync.Mutex
-	pending map[string][]sdk.Migration
-	order   []string
+	db       *sql.DB
+	mu       sync.Mutex
+	pending  map[string][]sdk.Migration
+	order    []string
+	external map[string]bool
 }
 
 func New(db *sql.DB) *Migrator {
 	return &Migrator{
-		db:      db,
-		pending: map[string][]sdk.Migration{},
+		db:       db,
+		pending:  map[string][]sdk.Migration{},
+		external: map[string]bool{},
 	}
 }
 
@@ -74,12 +77,16 @@ func (m *Migrator) RegisterBatch(batch []ModuleMigrations) error {
 		if _, exists := staged[group.Module]; exists {
 			return fmt.Errorf("migration batch contains module %q twice", group.Module)
 		}
+		if _, exists := m.pending[group.Module]; exists && m.external[group.Module] != group.External {
+			return fmt.Errorf("migration module %q changed its registration source", group.Module)
+		}
 		migrations := slices.Concat(m.pending[group.Module], group.Migrations)
 		if err := Validate(migrations); err != nil {
 			return fmt.Errorf("module %s: %w", group.Module, err)
 		}
 		for index := range migrations {
 			migrations[index].After = slices.Clone(migrations[index].After)
+			migrations[index].SchemaOwners = slices.Clone(migrations[index].SchemaOwners)
 		}
 		staged[group.Module] = migrations
 	}
@@ -89,6 +96,7 @@ func (m *Migrator) RegisterBatch(batch []ModuleMigrations) error {
 			m.order = append(m.order, group.Module)
 		}
 		m.pending[group.Module] = staged[group.Module]
+		m.external[group.Module] = group.External
 	}
 	return nil
 }

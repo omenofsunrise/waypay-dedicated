@@ -74,7 +74,11 @@ func TestVerifiedPackageAndInstanceLock(t *testing.T) {
 	if loaded, err := Load(instance, public, policy); err != nil || len(loaded.Extensions) != 1 || loaded.Extensions[0] != lock.Extensions[0] {
 		t.Fatalf("previous lock was not preserved: %#v, %v", loaded, err)
 	}
-	_, batch, err := LoadForStartup(instance, public, policy)
+	_, packages, err := LoadForStartup(instance, public, policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, batch, _, err := PrepareIntegrations(packages, nil)
 	if err != nil || len(batch) != 1 || batch[0].Module != "person-notes" || len(batch[0].Migrations) != 1 {
 		t.Fatalf("startup migration batch = %#v, %v", batch, err)
 	}
