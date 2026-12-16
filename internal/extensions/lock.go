@@ -14,7 +14,7 @@ import (
 	"waypay_dedicated/sdk"
 )
 
-const lockFilename = "extensions.lock.json"
+const LockFilename = "extensions.lock.json"
 
 type Policy struct {
 	Platform  Platform
@@ -43,6 +43,11 @@ type Lock struct {
 	Extensions []LockedExtension `json:"extensions"`
 }
 
+func (l Lock) Digest() string {
+	data, _ := json.Marshal(l)
+	return checksum(data)
+}
+
 func Load(directory string, key ed25519.PublicKey, policy Policy) (Lock, error) {
 	lock, _, err := load(directory, key, policy, false)
 	return lock, err
@@ -58,7 +63,7 @@ func load(directory string, key ed25519.PublicKey, policy Policy, collectMigrati
 		return Lock{}, nil, err
 	}
 	defer root.Close()
-	data, err := readRoot(root, lockFilename, maxManifestSize)
+	data, err := readRoot(root, LockFilename, maxManifestSize)
 	if err != nil {
 		return Lock{}, nil, err
 	}
@@ -69,33 +74,50 @@ func load(directory string, key ed25519.PublicKey, policy Policy, collectMigrati
 	if lock.Format != formatVersion || lock.Platform != policy.Platform || lock.Extensions == nil {
 		return Lock{}, nil, fmt.Errorf("invalid lock format or platform, expected format %d for %s", formatVersion, policy.Platform)
 	}
+	packages, err := readPackages(root, lock, key, policy, collectMigrations)
+	return lock, packages, err
+}
+
+func ReadSet(directory string, lock Lock, key ed25519.PublicKey, policy Policy) ([]Package, error) {
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	if lock.Format != formatVersion || lock.Platform != policy.Platform || lock.Extensions == nil {
+		return nil, errors.New("invalid extension lock")
+	}
+	return readPackages(root, lock, key, policy, true)
+}
+
+func readPackages(root *os.Root, lock Lock, key ed25519.PublicKey, policy Policy, collectMigrations bool) ([]Package, error) {
 	packages := make([]Package, 0, len(lock.Extensions))
 	ids := make(map[string]bool, len(lock.Extensions))
 	for _, entry := range lock.Extensions {
 		if !identifier.MatchString(entry.ID) || ids[entry.ID] || !validVersion(entry.Version) {
-			return Lock{}, nil, fmt.Errorf("invalid or duplicate extension %q in lock", entry.ID)
+			return nil, fmt.Errorf("invalid or duplicate extension %q in lock", entry.ID)
 		}
 		ids[entry.ID] = true
 		if !digestPattern.MatchString(entry.SHA256) {
-			return Lock{}, nil, fmt.Errorf("extension %q has an invalid artifact digest", entry.ID)
+			return nil, fmt.Errorf("extension %q has an invalid artifact digest", entry.ID)
 		}
 		archive, err := readRoot(root, packageFilename(entry.SHA256), maxArchiveSize)
 		if err != nil {
-			return Lock{}, nil, fmt.Errorf("load extension %s: %w", entry.ID, err)
+			return nil, fmt.Errorf("load extension %s: %w", entry.ID, err)
 		}
 		pkg, err := verify(archive, key, collectMigrations)
 		if err != nil {
-			return Lock{}, nil, fmt.Errorf("verify extension %s: %w", entry.ID, err)
+			return nil, fmt.Errorf("verify extension %s: %w", entry.ID, err)
 		}
 		if entry != lockedExtension(pkg) {
-			return Lock{}, nil, fmt.Errorf("extension %s does not match the pinned artifact", entry.ID)
+			return nil, fmt.Errorf("extension %s does not match the pinned artifact", entry.ID)
 		}
 		packages = append(packages, pkg)
 	}
 	if err := policy.validateAndOrder(packages); err != nil {
-		return Lock{}, nil, err
+		return nil, err
 	}
-	return lock, packages, nil
+	return packages, nil
 }
 
 func Store(directory string, paths []string, key ed25519.PublicKey, policy Policy) (Lock, error) {
@@ -128,17 +150,21 @@ func Store(directory string, paths []string, key ed25519.PublicKey, policy Polic
 	sort.Slice(lock.Extensions, func(i, j int) bool {
 		return lock.Extensions[i].ID < lock.Extensions[j].ID
 	})
+	return lock, SaveLock(directory, lock)
+}
+
+func SaveLock(directory string, lock Lock) error {
 	data, err := json.MarshalIndent(lock, "", "  ")
 	if err != nil {
-		return Lock{}, err
+		return err
 	}
 	if len(data)+1 > maxManifestSize {
-		return Lock{}, errors.New("extension lock is too large")
+		return errors.New("extension lock is too large")
 	}
-	if err := writeAtomic(directory, lockFilename, append(data, '\n')); err != nil {
-		return Lock{}, err
+	if err := writeAtomic(directory, LockFilename, append(data, '\n')); err != nil {
+		return err
 	}
-	return lock, nil
+	return nil
 }
 
 func (p Policy) validateAndOrder(packages []Package) error {

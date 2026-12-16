@@ -21,6 +21,8 @@ import (
 )
 
 type Integration struct {
+	ReadyURL            string `json:"ready_url,omitempty"`
+	processToken        string
 	HookURL             string                             `json:"hook_url,omitempty"`
 	EventURL            string                             `json:"event_url,omitempty"`
 	WorkerURL           string                             `json:"worker_url,omitempty"`
@@ -112,6 +114,13 @@ func makeExternalModule(manifest Manifest, local Integration) (*externalModule, 
 			return nil, fmt.Errorf("worker_url: %w", err)
 		}
 		module.workers = workers
+	}
+	if local.processToken != "" {
+		for _, cb := range []*callback{module.hooks, module.events, module.workers} {
+			if cb != nil {
+				cb.token = local.processToken
+			}
+		}
 	}
 	return module, nil
 }

@@ -1,14 +1,21 @@
 package rbac
 
+type contextKey string
+
+const UserKey contextKey = "user"
+
 const (
 	InstanceAdmin    = "admin"
 	ManageExtensions = "extensions.manage"
 )
 
 type User struct {
-	ID          string
-	Roles       []string
-	Permissions []string
+	Local        bool
+	Owner        bool
+	MembershipID string
+	ID           string
+	Roles        []string
+	Permissions  []string
 }
 
 type Role struct {
@@ -38,6 +45,9 @@ func (e *Engine) HasRole(name string) bool {
 }
 
 func (e *Engine) Can(u User, perm string) bool {
+	if u.Local {
+		return contains(u.Roles, InstanceAdmin) || (perm != ManageExtensions && contains(u.Permissions, perm))
+	}
 	if perm == ManageExtensions {
 		return contains(u.Roles, InstanceAdmin)
 	}

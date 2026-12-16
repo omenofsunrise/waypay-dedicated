@@ -2,6 +2,8 @@ package config
 
 import (
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -15,10 +17,14 @@ type Config struct {
 	HTTPAddr    string
 	LogLevel    string
 
+	ReportingKeyFile  string
+	AuthOwnerID       string
+	PlatformURL       string
 	AuthIssuer        string
 	AuthAudience      string
 	AuthPublicKeyFile string
 
+	CatalogURL              string
 	ExtensionsDir           string
 	ExtensionPolicyFile     string
 	ExtensionsPublicKeyFile string
@@ -36,10 +42,14 @@ func Load() (*Config, error) {
 		HTTPAddr:    getEnvDefault("HTTP_ADDR", ":8080"),
 		LogLevel:    getEnvDefault("LOG_LEVEL", "info"),
 
+		ReportingKeyFile:  strings.TrimSpace(os.Getenv("INSTANCE_REPORTING_KEY_FILE")),
+		PlatformURL:       strings.TrimRight(strings.TrimSpace(os.Getenv("PLATFORM_URL")), "/"),
+		AuthOwnerID:       strings.TrimSpace(os.Getenv("AUTH_OWNER_ID")),
 		AuthIssuer:        os.Getenv("AUTH_ISSUER"),
 		AuthAudience:      os.Getenv("AUTH_AUDIENCE"),
 		AuthPublicKeyFile: os.Getenv("AUTH_PUBLIC_KEY_FILE"),
 
+		CatalogURL:              strings.TrimSpace(os.Getenv("EXTENSIONS_CATALOG_URL")),
 		ExtensionsDir:           strings.TrimSpace(os.Getenv("EXTENSIONS_DIR")),
 		ExtensionPolicyFile:     strings.TrimSpace(os.Getenv("EXTENSIONS_POLICY_FILE")),
 		ExtensionsPublicKeyFile: strings.TrimSpace(os.Getenv("EXTENSIONS_PUBLIC_KEY_FILE")),
@@ -49,6 +59,16 @@ func Load() (*Config, error) {
 		DBConnMaxLifetime: getEnvDurationDefault("DB_CONN_MAX_LIFETIME", 5*time.Minute),
 	}
 
+	if file := strings.TrimSpace(os.Getenv("DATABASE_URL_FILE")); file != "" {
+		if cfg.DatabaseURL != "" {
+			return nil, fmt.Errorf("configure only one of DATABASE_URL and DATABASE_URL_FILE")
+		}
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			return nil, fmt.Errorf("read DATABASE_URL_FILE: %w", err)
+		}
+		cfg.DatabaseURL = strings.TrimSpace(string(raw))
+	}
 	if cfg.DatabaseURL == "" {
 		return nil, fmt.Errorf("DATABASE_URL is required")
 	}
@@ -61,6 +81,21 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("EXTENSIONS_DIR and EXTENSIONS_PUBLIC_KEY_FILE must be configured together")
 	}
 
+	if cfg.ReportingKeyFile != "" && cfg.PlatformURL == "" {
+		return nil, fmt.Errorf("INSTANCE_REPORTING_KEY_FILE requires PLATFORM_URL")
+	}
+	if cfg.PlatformURL != "" {
+		u, err := url.Parse(cfg.PlatformURL)
+		if cfg.AuthOwnerID == "" || err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" || (u.Scheme != "https" && !(u.Scheme == "http" && net.ParseIP(u.Hostname()).IsLoopback())) {
+			return nil, fmt.Errorf("PLATFORM_URL requires AUTH_OWNER_ID and an HTTPS origin or loopback HTTP")
+		}
+	}
+	if cfg.CatalogURL == "platform" && cfg.ReportingKeyFile == "" {
+		return nil, fmt.Errorf("platform catalog requires INSTANCE_REPORTING_KEY_FILE")
+	}
+	if cfg.CatalogURL != "" && cfg.ExtensionsDir == "" {
+		return nil, fmt.Errorf("store requires EXTENSIONS_DIR and EXTENSIONS_PUBLIC_KEY_FILE")
+	}
 	return cfg, nil
 }
 

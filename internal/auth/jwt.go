@@ -1,7 +1,9 @@
 package auth
 
 import (
+	"context"
 	"crypto/rsa"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -12,14 +14,19 @@ import (
 )
 
 type Verifier struct {
-	key    *rsa.PublicKey
-	parser *jwt.Parser
+	ownerID string
+	db      *sql.DB
+	key     *rsa.PublicKey
+	parser  *jwt.Parser
 }
 
 type claims struct {
 	jwt.RegisteredClaims
-	Roles       []string `json:"roles"`
-	Permissions []string `json:"permissions"`
+	Use          string   `json:"token_use"`
+	Organization string   `json:"organization_id"`
+	Membership   string   `json:"membership_id"`
+	Roles        []string `json:"roles"`
+	Permissions  []string `json:"permissions"`
 }
 
 func NewVerifier(publicKeyPEM []byte, issuer, audience string) (*Verifier, error) {
@@ -44,7 +51,7 @@ func NewVerifier(publicKeyPEM []byte, issuer, audience string) (*Verifier, error
 	}, nil
 }
 
-func (v *Verifier) Verify(raw string) (rbac.User, error) {
+func (v *Verifier) Verify(ctx context.Context, raw string) (rbac.User, error) {
 	var identity claims
 	_, err := v.parser.ParseWithClaims(raw, &identity, func(*jwt.Token) (any, error) {
 		return v.key, nil
@@ -54,6 +61,15 @@ func (v *Verifier) Verify(raw string) (rbac.User, error) {
 	}
 	if strings.TrimSpace(identity.Subject) == "" {
 		return rbac.User{}, errors.New("JWT subject is required")
+	}
+	if v.db != nil {
+		if identity.Use != "instance" || len(identity.Audience) != 1 || !validID(identity.Organization) || !validID(identity.Membership) || !validID(identity.Subject) {
+			return rbac.User{}, errors.New("expected an instance token")
+		}
+		return v.localUser(ctx, identity)
+	}
+	if identity.Use != "" || identity.Membership != "" {
+		return rbac.User{}, errors.New("platform auth is not configured")
 	}
 	return rbac.User{
 		ID:          identity.Subject,

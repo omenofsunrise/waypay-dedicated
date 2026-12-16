@@ -23,8 +23,8 @@ type Manifest struct {
 }
 
 type Permission struct {
-	Key         string
-	Description string
+	Key         string `json:"key"`
+	Description string `json:"description"`
 }
 
 type Role struct {
@@ -37,6 +37,7 @@ type Context struct {
 	Log        func(msg string, args ...any)
 	Migrations MigrationRunner
 
+	Permissions          func() []Permission
 	RegisterSubscription func(Subscription) error
 	PublishEvent         PublishEvent
 	RegisterRoute        func(Route) error

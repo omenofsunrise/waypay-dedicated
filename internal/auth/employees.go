@@ -1,0 +1,58 @@
+package auth
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"regexp"
+
+	"github.com/lib/pq"
+
+	"waypay_dedicated/internal/rbac"
+)
+
+var (
+	ErrDenied      = errors.New("employee access denied")
+	ErrUnavailable = errors.New("employee database unavailable")
+	validID        = regexp.MustCompile(`^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$`).MatchString
+)
+
+func (v *Verifier) UseEmployees(db *sql.DB, ownerID string) error {
+	if db == nil || !validID(ownerID) {
+		return errors.New("AUTH_OWNER_ID must be a platform user UUID")
+	}
+	v.ownerID, v.db = ownerID, db
+	return nil
+}
+
+func (v *Verifier) localUser(ctx context.Context, identity claims) (rbac.User, error) {
+	user := rbac.User{ID: identity.Subject, Local: true, MembershipID: identity.Membership}
+	if user.ID == v.ownerID {
+		user.Owner = true
+		user.Roles = []string{rbac.InstanceAdmin}
+		return user, nil
+	}
+	var linked sql.NullString
+	err := v.db.QueryRowContext(ctx, `
+ SELECT e.platform_user_id::text,
+ ARRAY(SELECT role_name FROM employee_roles WHERE employee_id=e.id ORDER BY role_name),
+ ARRAY(SELECT DISTINCT p.permission FROM role_permissions p JOIN employee_roles a USING(role_name) WHERE a.employee_id=e.id ORDER BY p.permission)
+ FROM employees e WHERE e.id=$1 AND e.active AND (e.platform_user_id IS NULL OR e.platform_user_id=$2)
+ `, user.MembershipID, user.ID).Scan(&linked, pq.Array(&user.Roles), pq.Array(&user.Permissions))
+	if errors.Is(err, sql.ErrNoRows) {
+		return rbac.User{}, ErrDenied
+	}
+	if err != nil {
+		return rbac.User{}, ErrUnavailable
+	}
+	if !linked.Valid {
+		result, err := v.db.ExecContext(ctx, `UPDATE employees SET platform_user_id=$2 WHERE id=$1 AND active AND (platform_user_id IS NULL OR platform_user_id=$2)`, user.MembershipID, user.ID)
+		if err != nil {
+			return rbac.User{}, ErrUnavailable
+		}
+		if n, _ := result.RowsAffected(); n != 1 {
+			return rbac.User{}, ErrDenied
+		}
+	}
+	return user, nil
+}

@@ -31,6 +31,7 @@ type Package struct {
 	Manifest   Manifest
 	SHA256     string
 	migrations []sdk.Migration
+	binary     []byte
 }
 
 func PublicKey(data []byte) (ed25519.PublicKey, error) {
@@ -220,7 +221,11 @@ func verify(archive []byte, key ed25519.PublicKey, collectMigrations bool) (Pack
 			})
 		}
 	}
-	return Package{Manifest: manifest, SHA256: checksum(archive), migrations: migrations}, nil
+	pkg := Package{Manifest: manifest, SHA256: checksum(archive), migrations: migrations}
+	if collectMigrations {
+		pkg.binary = binary
+	}
+	return pkg, nil
 }
 
 func verifyFile(file *zip.File, digest string, limit int) ([]byte, error) {

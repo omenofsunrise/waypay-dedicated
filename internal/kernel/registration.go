@@ -120,9 +120,16 @@ func (k *Kernel) LoadAll(modules []sdk.Module) error {
 			return nil
 		}
 		ctx := &sdk.Context{
-			DB:            k.db,
-			Log:           k.log,
-			Migrations:    migrations,
+			DB:         k.db,
+			Log:        k.log,
+			Migrations: migrations,
+			Permissions: func() []sdk.Permission {
+				list := make([]sdk.Permission, 0, len(k.permissions))
+				for _, key := range slices.Sorted(maps.Keys(k.permissions)) {
+					list = append(list, k.permissions[key])
+				}
+				return list
+			},
 			RegisterRoute: registerRoute,
 			RegisterCommand: func(command sdk.Command) (err error) {
 				defer func() { recordError(err) }()

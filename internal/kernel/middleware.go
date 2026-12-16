@@ -2,15 +2,15 @@ package kernel
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 
+	"waypay_dedicated/internal/auth"
 	"waypay_dedicated/internal/rbac"
 )
 
-type ctxKey string
-
-const userKey ctxKey = "user"
+const userKey = rbac.UserKey
 
 func (k *Kernel) withAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -24,7 +24,15 @@ func (k *Kernel) withAuth(next http.HandlerFunc) http.HandlerFunc {
 			unauthorized(w)
 			return
 		}
-		u, err := k.auth.Verify(fields[1])
+		u, err := k.auth.Verify(r.Context(), fields[1])
+		if errors.Is(err, auth.ErrDenied) {
+			http.Error(w, "forbidden", 403)
+			return
+		}
+		if errors.Is(err, auth.ErrUnavailable) {
+			http.Error(w, "unavailable", 503)
+			return
+		}
 		if err != nil {
 			unauthorized(w)
 			return
