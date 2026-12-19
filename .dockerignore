@@ -11,3 +11,9 @@
 **/.env*
 **/*.pem
 **/*.key
+
+!web/
+!web/dist/
+!web/dist/assets/
+!web/dist/assets/*
+!web/dist/index.html

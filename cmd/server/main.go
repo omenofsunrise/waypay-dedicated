@@ -77,6 +77,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if err := checkUI(); err != nil {
+		return fmt.Errorf("dedicated frontend: %w", err)
+	}
 	publicKey, err := os.ReadFile(cfg.AuthPublicKeyFile)
 	if err != nil {
 		return fmt.Errorf("read AUTH_PUBLIC_KEY_FILE: %w", err)
@@ -215,7 +218,7 @@ func (app application) build(packages []extensions.Package, settings map[string]
 	k := kernel.New(rbac.NewEngine(), mig, app.db, func(msg string, args ...any) {
 		log.Println(append([]any{msg}, args...)...)
 	}, app.auth)
-	if err := k.LoadAll(append(modules.ForInstance(app.cfg.PlatformURL, app.cfg.AuthAudience), linked...)); err != nil {
+	if err := k.LoadAll(append(modules.ForInstance(app.cfg.PlatformURL, app.cfg.AuthAudience, packages...), linked...)); err != nil {
 		return nil, nil, access, err
 	}
 	if err := mig.RegisterBatch(batch); err != nil {
@@ -252,6 +255,8 @@ func (app application) prepare(ctx context.Context, packages []extensions.Packag
 
 func (app application) serve(ctx context.Context, stop context.CancelFunc, k *kernel.Kernel, runtime *extensions.Runtime, versions map[string]string) error {
 	mux := k.BuildMux()
+	mux.HandleFunc("GET /assets/{asset}", uiAsset)
+	mux.HandleFunc("GET /{$}", app.connect)
 	if runtime != nil {
 		mux.HandleFunc("GET /_waypay/ready", func(w http.ResponseWriter, r *http.Request) {
 			if ctx.Err() != nil || app.db.PingContext(r.Context()) != nil || runtime.Ready(r.Context()) != nil {
@@ -266,6 +271,8 @@ func (app application) serve(ctx context.Context, stop context.CancelFunc, k *ke
 		return err
 	}
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		if r.URL.Path == "/connect" && app.cfg.AuthOwnerID != "" {
 			app.connect(w, r)
 			return

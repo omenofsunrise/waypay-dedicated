@@ -20,7 +20,9 @@ import (
 	"waypay_dedicated/internal/auth"
 	"waypay_dedicated/internal/kernel"
 	"waypay_dedicated/internal/migrator"
+	"waypay_dedicated/internal/modules/installments"
 	"waypay_dedicated/internal/modules/persons"
+	"waypay_dedicated/internal/modules/workspace"
 	"waypay_dedicated/internal/rbac"
 	"waypay_dedicated/sdk"
 )
@@ -66,7 +68,7 @@ func TestEmployeeAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	k := kernel.New(rbac.NewEngine(), migrator.New(db), db, t.Logf, v)
-	if err := k.LoadAll([]sdk.Module{persons.New(), New("", "")}); err != nil {
+	if err := k.LoadAll([]sdk.Module{persons.New(), installments.New(), workspace.New(nil), New("", "")}); err != nil {
 		t.Fatal(err)
 	}
 	sign := func(user, member, audience string) string {
@@ -100,6 +102,13 @@ func TestEmployeeAccess(t *testing.T) {
 	call("POST", "/employees", owner, `{"membership_id":"`+membership+`","full_name":"Test","roles":["viewer"]}`, 201)
 	call("GET", "/employees", employee, "", 200)
 	call("GET", "/roles", employee, "", 403)
+	call("GET", "/installments", employee, "", 403)
+	call("POST", "/installments", employee, "{}", 403)
+	call("POST", "/installments/"+membership+"/payments", employee, "{}", 403)
+	call("PUT", "/workspace/plugins/portfolio", employee, "{}", 403)
+	call("PUT", "/roles/viewer", owner, `{"permissions":["installments.read"]}`, 200)
+	call("GET", "/installments/invalid", employee, "", 400)
+	call("POST", "/installments/"+membership+"/payments", employee, "{}", 403)
 	call("DELETE", "/roles/viewer", owner, "", 409)
 	call("PUT", "/roles/viewer", owner, `{"permissions":[]}`, 200)
 	call("GET", "/employees", employee, "", 403)

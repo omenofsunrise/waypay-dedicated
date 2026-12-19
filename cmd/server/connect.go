@@ -1,60 +1,131 @@
 package main
 
 import (
-	"crypto/rand"
-	"html/template"
+	"bytes"
+	"errors"
+	"html"
+	"mime"
 	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"waypay_dedicated/internal/auth"
 )
 
+func uiDir() string {
+	if dir := os.Getenv("DEDICATED_FRONTEND_DIR"); dir != "" {
+		return dir
+	}
+	return "web/dist"
+}
 func (app application) connect(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	nonce := rand.Text()
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'nonce-"+nonce+"'; style-src 'nonce-"+nonce+"'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
-	if r.Method != http.MethodPost {
-		w.Header().Set("Allow", "POST")
-		http.Error(w, "Войдите через Waypay Platform", 405)
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self' blob:; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+	token, userID, channel := "", "", ""
+	if r.URL.Path == "/connect" {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", "POST")
+			http.Error(w, "Войдите через WayPay Platform", 405)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 16384)
+		if r.URL.RawQuery != "" || r.ParseForm() != nil || len(r.PostForm["access_token"]) != 1 {
+			http.Error(w, "Некорректный запрос", 400)
+			return
+		}
+		token = r.PostForm.Get("access_token")
+		channel = r.PostForm.Get("channel")
+		if len(channel) > 80 || len(r.PostForm["channel"]) > 1 {
+			http.Error(w, "Некорректный канал", 400)
+			return
+		}
+		user, err := app.auth.Verify(r.Context(), token)
+		if errors.Is(err, auth.ErrUnavailable) {
+			http.Error(w, "Сервис временно недоступен", 503)
+			return
+		}
+		if err != nil || !user.Local {
+			http.Error(w, "Проверьте вход через Platform и доступ к профилю сотрудника", 403)
+			return
+		}
+		userID = user.ID
+	} else if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.WriteHeader(405)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 16384)
-	if r.URL.RawQuery != "" || r.ParseForm() != nil || len(r.PostForm["access_token"]) != 1 {
-		http.Error(w, "Некорректный запрос", 400)
+	page, err := os.ReadFile(filepath.Join(uiDir(), "index.html"))
+	marker := []byte(`<meta name="waypay">`)
+	if err != nil || bytes.Count(page, marker) != 1 {
+		http.Error(w, "Не найдена сборка waypay-dedicated-frontend", 503)
 		return
 	}
-	token := r.PostForm.Get("access_token")
-	user, err := app.auth.Verify(r.Context(), token)
-	if err != nil || !user.Local || !user.Owner {
-		http.Error(w, "Войдите через Waypay Platform как владелец", 403)
-		return
-	}
+	meta := `<meta name="waypay" data-channel="` + html.EscapeString(channel) + `" data-instance="` + html.EscapeString(app.cfg.AuthAudience) + `" data-user="` + html.EscapeString(userID) + `" data-platform="` + html.EscapeString(app.cfg.PlatformURL) + `" data-version="` + html.EscapeString(version) + `" content="` + html.EscapeString(token) + `">`
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	ownerPage.Execute(w, map[string]string{"Nonce": nonce, "Instance": app.cfg.AuthAudience, "Version": version, "Token": token, "Owner": user.ID})
+	w.Write(bytes.Replace(page, marker, []byte(meta), 1))
+}
+func uiAsset(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("asset")
+	if !filepath.IsLocal(name) || strings.HasPrefix(name, ".") || strings.ContainsAny(name, "/\\") {
+		http.NotFound(w, r)
+		return
+	}
+	ext := filepath.Ext(name)
+	types := map[string]string{".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2", ".svg": "image/svg+xml"}
+	kind := types[ext]
+	if kind == "" {
+		http.NotFound(w, r)
+		return
+	}
+	f, err := os.OpenInRoot(filepath.Join(uiDir(), "assets"), name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", mime.FormatMediaType(kind, nil))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "public,max-age=31536000,immutable")
+	http.ServeContent(w, r, name, info.ModTime(), f)
 }
 
-var ownerPage = template.Must(template.New("connect").Parse(`<!doctype html>
-<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Waypay Dedicated · Доступ владельца</title>
-<style nonce="{{.Nonce}}">
-body{margin:0;background:#f3f6fa;font:16px/1.5 system-ui;color:#19283b}
-main{max-width:640px;margin:6vh auto;padding:24px;overflow-wrap:anywhere}
-article{background:white;border:1px solid #dfe7ef;padding:clamp(16px,5vw,36px);margin-top:24px;border-radius:20px}
-h1{font-size:clamp(24px,5vw,34px);line-height:1.2}b{color:#067661}dt,p{color:#50637a}
-dd{font:15px/1.5 monospace;margin:4px 0 16px}
-button{font:inherit;background:#126659;border:0;border-radius:10px;padding:12px 20px;color:white;cursor:pointer}
-</style>
-<main><strong>Waypay / Dedicated</strong><article><b>Доступ владельца</b>
-<h1>Инстанс готов</h1><dl><dt>Инстанс</dt><dd>{{.Instance}}</dd><dt>Владелец</dt><dd>{{.Owner}}</dd>
-<dt>Версия ядра</dt><dd>{{.Version}}</dd></dl>
-<button id="check">Проверить права в API</button><p id="result" role="status">Для повторного входа откройте инстанс через платформу. Токен действует до пяти минут.</p></article></main>
-<script nonce="{{.Nonce}}">
-document.querySelector('#check').onclick=async()=>{
- const out=document.querySelector('#result')
- try{
-  const res=await fetch('/employees/me',{redirect:'error',headers:{Authorization:'Bearer '+{{.Token}}}})
-  if(!res.ok)throw Error()
-  const info=await res.json()
-  out.textContent='Доступные права · '+info.permissions.join(', ')
- }catch{out.textContent='Не удалось проверить доступ. Войдите снова через платформу.'}
+var bundleLink = regexp.MustCompile(`(?:src|href)="/assets/([a-zA-Z0-9._-]+)"`)
+
+func checkUI() error {
+	if os.Getenv("DEDICATED_FRONTEND_DIR") == "" {
+		return nil
+	}
+	page, err := os.ReadFile(filepath.Join(uiDir(), "index.html"))
+	if err != nil {
+		return err
+	}
+	if bytes.Count(page, []byte(`<meta name="waypay">`)) != 1 {
+		return errors.New("invalid Dedicated UI entry point")
+	}
+	script, style := false, false
+	for _, match := range bundleLink.FindAllSubmatch(page, -1) {
+		name := string(match[1])
+		f, err := os.OpenInRoot(filepath.Join(uiDir(), "assets"), name)
+		if err != nil {
+			return err
+		}
+		info, err := f.Stat()
+		f.Close()
+		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+			return errors.New("invalid UI asset " + name)
+		}
+		script = script || strings.HasSuffix(name, ".js")
+		style = style || strings.HasSuffix(name, ".css")
+	}
+	if !script || !style {
+		return errors.New("missing Dedicated UI bundle")
+	}
+	return nil
 }
-</script></html>`))

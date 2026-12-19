@@ -85,7 +85,7 @@ func (r *Repo) Create(ctx context.Context, in CreateInput) (*Person, error) {
 		INSERT INTO persons
 			(full_name, phone_number, email, birth_date,
 			 registration_address, fact_address)
-		VALUES ($1, $2, $3, $4, $5::date, $6, $7)
+		VALUES ($1, $2, $3, $4::date, $5, $6)
 		RETURNING ` + selectColumns
 
 	row := r.db.QueryRowContext(ctx, q,

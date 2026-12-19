@@ -11,6 +11,8 @@ RUN mkdir /extensions && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X mai
 FROM scratch
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=build /server /server
+COPY web/dist/ /ui/
+ENV DEDICATED_FRONTEND_DIR=/ui
 COPY --from=build --chown=10001:10001 /extensions /extensions
 USER 10001:10001
 EXPOSE 8080

@@ -8,6 +8,7 @@ import (
 	"encoding/pem"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +19,11 @@ import (
 )
 
 func TestOwnerConnect(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("DEDICATED_FRONTEND_DIR", dir)
+	if err := os.WriteFile(dir+"/index.html", []byte(`<meta name="waypay"><div id="root"></div>`), 0600); err != nil {
+		t.Fatal(err)
+	}
 	const owner = "00000000-0000-0000-0000-000000000001"
 	const instance = "00000000-0000-0000-0000-000000000002"
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -61,6 +67,37 @@ func TestOwnerConnect(t *testing.T) {
 		}
 		if tc.status == 200 && (!strings.Contains(w.Body.String(), instance) || !strings.Contains(w.Body.String(), owner)) {
 			t.Fatal("missing instance details")
+		}
+	}
+}
+
+func TestUIReadiness(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("DEDICATED_FRONTEND_DIR", dir)
+	if err := os.Mkdir(dir+"/assets", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir+"/index.html", []byte(`<meta name="waypay"><link href="/assets/theme.css"><script src="/assets/app.js"></script>`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if checkUI() == nil {
+		t.Fatal("missing assets accepted")
+	}
+	for _, file := range []string{"theme.css", "app.js"} {
+		if err := os.WriteFile(dir+"/assets/"+file, []byte("ok"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := checkUI(); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"app.js", "../index.html", "private.pem", ".hidden.js"} {
+		r := httptest.NewRequest("GET", "/assets/app.js", nil)
+		r.SetPathValue("asset", name)
+		w := httptest.NewRecorder()
+		uiAsset(w, r)
+		if (w.Code == 200) != (name == "app.js") {
+			t.Fatal(name, w.Code)
 		}
 	}
 }
