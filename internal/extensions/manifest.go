@@ -65,7 +65,26 @@ type WorkerDeclaration struct {
 	Singleton       bool   `json:"singleton,omitempty"`
 }
 
+type UI struct {
+	API        int               `json:"api"`
+	Title      string            `json:"title"`
+	Permission string            `json:"permission"`
+	CSS        bool              `json:"css,omitempty"`
+	Settings   map[string]string `json:"settings,omitempty"`
+}
+
+func (m Manifest) uiFiles() []string {
+	if m.UI == nil {
+		return nil
+	}
+	if m.UI.CSS {
+		return []string{"ui/index.js", "ui/style.css"}
+	}
+	return []string{"ui/index.js"}
+}
+
 type Manifest struct {
+	UI            *UI                       `json:"ui,omitempty"`
 	Format        int                       `json:"format"`
 	ID            string                    `json:"id"`
 	Version       string                    `json:"version"`
@@ -150,6 +169,16 @@ func (m Manifest) validate() error {
 		permissions[permission] = true
 	}
 
+	if ui := m.UI; ui != nil {
+		if ui.API != 1 || !permissions[ui.Permission] || strings.TrimSpace(ui.Title) == "" || len(ui.Title) > 180 || len(ui.Settings) > 20 {
+			return fmt.Errorf("invalid UI, expected api 1 and a requested permission")
+		}
+		for k, label := range ui.Settings {
+			if !identifier.MatchString(k) || len(k) > 64 || len(label) > 180 || strings.TrimSpace(label) == "" {
+				return fmt.Errorf("invalid UI setting %q", k)
+			}
+		}
+	}
 	hookNames := make(map[[2]string]bool)
 	for _, hook := range m.Hooks {
 		parts := hookPoint.FindStringSubmatch(hook.Point)

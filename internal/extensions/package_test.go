@@ -141,3 +141,43 @@ func replaceEntry(t *testing.T, archive []byte, name string, replacement []byte)
 	}
 	return out.Bytes()
 }
+
+func TestSignedUI(t *testing.T) {
+	if !HostPlatform().supported() {
+		t.Skip()
+	}
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	manifest := Manifest{Format: 1, ID: "summary", Version: "1.0.0", KernelAPI: "*", Platform: HostPlatform(), Permissions: []string{"installments.read"}, UI: &UI{API: 1, Title: "Summary", Permission: "installments.read", CSS: true}}
+	data, _ := json.Marshal(manifest)
+	writeTestFile(t, filepath.Join(dir, manifestName), data)
+	source, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	binary, _ := os.Executable()
+	for _, file := range manifest.uiFiles() {
+		writeTestFile(t, filepath.Join(dir, file), []byte("original"))
+	}
+	body, err := Pack(source, binary, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg, err := verify(body, pub, true)
+	if err != nil || pkg.UIAssets["ui/index.js"] != "original" {
+		t.Fatal(err)
+	}
+	for _, name := range manifest.uiFiles() {
+		if _, err := Verify(replaceEntry(t, body, name, []byte("tampered")), pub); err == nil {
+			t.Fatal(name)
+		}
+	}
+	manifest.UI.API = 2
+	if manifest.validate() == nil {
+		t.Fatal("incompatible UI API accepted")
+	}
+}

@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"unicode/utf8"
 
 	"waypay_dedicated/sdk"
 )
@@ -28,6 +29,7 @@ const (
 )
 
 type Package struct {
+	UIAssets   map[string]string
 	Manifest   Manifest
 	SHA256     string
 	migrations []sdk.Migration
@@ -90,11 +92,11 @@ func Pack(source *os.Root, executablePath string, key ed25519.PrivateKey) ([]byt
 	if err := manifest.validate(); err != nil {
 		return nil, err
 	}
-	if len(manifest.Migrations)+3 > maxFiles {
+	if len(manifest.Migrations)+len(manifest.uiFiles())+3 > maxFiles {
 		return nil, errors.New("too many files in extension package")
 	}
 	if len(manifest.Files) != 0 {
-		return nil, errors.New("pack calculates files from the executable and migrations")
+		return nil, errors.New("pack calculates checksums for all files")
 	}
 	var archive bytes.Buffer
 	writer := zip.NewWriter(&archive)
@@ -132,6 +134,17 @@ func Pack(source *os.Root, executablePath string, key ed25519.PrivateKey) ([]byt
 			return nil, err
 		}
 		manifest.Files[migration.Path] = checksum(sql)
+	}
+	for _, name := range manifest.uiFiles() {
+		body, err := readRoot(source, name, 2<<20)
+		total += len(body)
+		if err != nil || total > maxArchiveSize || len(bytes.TrimSpace(body)) == 0 || !utf8.Valid(body) {
+			return nil, fmt.Errorf("invalid UI asset %s", name)
+		}
+		if err := add(name, body); err != nil {
+			return nil, err
+		}
+		manifest.Files[name] = checksum(body)
 	}
 	data, err = json.Marshal(manifest)
 	if err != nil {
@@ -193,7 +206,7 @@ func verify(archive []byte, key ed25519.PublicKey, collectMigrations bool) (Pack
 	if err := manifest.validate(); err != nil {
 		return Package{}, err
 	}
-	if len(files) != len(manifest.Migrations)+3 || len(manifest.Files) != len(manifest.Migrations)+1 {
+	if len(files) != len(manifest.Files)+2 || len(manifest.Files) != len(manifest.Migrations)+len(manifest.uiFiles())+1 {
 		return Package{}, errors.New("extension archive does not match the manifest file list")
 	}
 	binary, err := verifyFile(files[executableName], manifest.Files[executableName], maxArchiveSize)
@@ -222,6 +235,19 @@ func verify(archive []byte, key ed25519.PublicKey, collectMigrations bool) (Pack
 		}
 	}
 	pkg := Package{Manifest: manifest, SHA256: checksum(archive), migrations: migrations}
+	if manifest.UI != nil {
+		pkg.UIAssets = map[string]string{}
+		for _, name := range manifest.uiFiles() {
+			body, err := verifyFile(files[name], manifest.Files[name], min(2<<20, maxArchiveSize-total))
+			if err != nil || len(bytes.TrimSpace(body)) == 0 || !utf8.Valid(body) {
+				return Package{}, fmt.Errorf("invalid UI asset %s", name)
+			}
+			total += len(body)
+			if collectMigrations {
+				pkg.UIAssets[name] = string(body)
+			}
+		}
+	}
 	if collectMigrations {
 		pkg.binary = binary
 	}
