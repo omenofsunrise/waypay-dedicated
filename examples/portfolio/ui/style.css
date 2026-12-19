@@ -1,0 +1,10 @@
+.portfolio-ratio {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  flex-wrap: wrap;
+  color: #075e51;
+}
+.portfolio-ratio progress {
+  flex: 1 1 100px;
+}
