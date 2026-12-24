@@ -347,3 +347,130 @@ dialog::backdrop {
     gap: 12px;
   }
 }
+.directory {
+  overflow-wrap: anywhere;
+}
+.directory select,
+.directory .add,
+.directory .back,
+.tools label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: inherit;
+  color: inherit;
+  background: white;
+  border: 1px solid #dce1ea;
+  padding: 10px 15px;
+  border-radius: 10px;
+  min-width: 0;
+}
+.directory .add {
+  background: #203654;
+  color: white;
+  font-size: 14px;
+  font-weight: 650;
+}
+.directory .back {
+  background: none;
+  border: none;
+  padding: 0;
+  margin-bottom: 20px;
+  color: #51657f;
+  width: fit-content;
+}
+.tools,
+.contact {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 16px 0;
+}
+.tools label,
+.contact > input {
+  flex: 1;
+  min-width: 0;
+}
+.tools input {
+  border: none;
+  padding: 0;
+  width: 100%;
+}
+.hint {
+  font-size: 14px;
+  color: #55657b;
+  margin-bottom: 18px;
+}
+.hint a,
+.fields a {
+  color: #275daf;
+  text-decoration: underline;
+}
+.personRow {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr auto;
+  align-items: center;
+  gap: 16px;
+  padding: 22px;
+  border-bottom: 1px solid #edf0f5;
+}
+.personRow:hover {
+  background: #edf2fa;
+}
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tags span {
+  background: #e8eff9;
+  color: #354f71;
+  padding: 5px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 18px;
+  margin: 18px 0;
+}
+.fields label,
+.directory form {
+  min-width: 0;
+}
+.check {
+  margin: 6px 0;
+}
+.doc {
+  border-top: 1px solid #edf0f5;
+  padding-top: 16px;
+  margin-top: 18px;
+}
+.doc .actions {
+  margin-top: 12px;
+}
+.directory button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 720px) {
+  .personRow {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .personRow > svg {
+    display: none;
+  }
+  .tools,
+  .contact {
+    flex-wrap: wrap;
+  }
+  .tools label,
+  .contact > input {
+    flex-basis: 100%;
+  }
+  .directory .padded {
+    padding: 16px;
+  }
+}

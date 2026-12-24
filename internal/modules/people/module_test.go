@@ -1,0 +1,105 @@
+package people
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
+	"waypay_dedicated/internal/rbac"
+)
+
+func TestContactRules(t *testing.T) {
+	c := card{First: "Имя", Last: "Фамилия", Contacts: []contact{{"phone", "8 (900) 111-22-33", true}, {"email", "User@Example.com", true}}}
+	if c.validate() != "" || c.Contacts[0].Value != "+79001112233" || c.Contacts[1].Value != "user@example.com" {
+		t.Fatal(c)
+	}
+	c.Contacts = append(c.Contacts, contact{"phone", "9003334455", true})
+	if c.validate() == "" {
+		t.Fatal("two primary phones")
+	}
+}
+
+// Only run on a disposable empty database. Never reuse an existing schema.
+func TestPeoplePostgres(t *testing.T) {
+	url := os.Getenv("WAYPAY_PEOPLE_TEST_URL")
+	if url == "" {
+		t.Skip("set WAYPAY_PEOPLE_TEST_URL to an empty database")
+	}
+	db, err := sql.Open("pgx", url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	if _, err = db.ExecContext(ctx, "CREATE SCHEMA people;CREATE TABLE people.employees(id uuid PRIMARY KEY);"+strings.ReplaceAll(strings.TrimPrefix(schema, "CREATE SCHEMA people;"), "public.employees", "people.employees")); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Exec("DROP SCHEMA people CASCADE")
+	m := module{db}
+	call := func(h http.HandlerFunc, method, path, id, body, typ string, code int) string {
+		r := httptest.NewRequest(method, path, strings.NewReader(body)).WithContext(context.WithValue(ctx, rbac.UserKey, rbac.User{ID: "test"}))
+		r.SetPathValue("id", id)
+		r.Header.Set("Content-Type", typ)
+		w := httptest.NewRecorder()
+		h(w, r)
+		if w.Code != code {
+			t.Fatalf("%s %s: %d %s", method, path, w.Code, w.Body.String())
+		}
+		return w.Body.String()
+	}
+	body := `{"first_name":"Иван","last_name":"Иванов","client":"active","roles":["guarantor","investor"],"contacts":[{"kind":"phone","value":"8 900 111 22 33","primary":true}]}`
+	var result struct{ ID string }
+	json.Unmarshal([]byte(call(m.save, "POST", "/people", "", body, "application/json", 200)), &result)
+	id := result.ID
+	call(m.save, "POST", "/people", "", strings.Replace(body, "8 900 111 22 33", "+79001112233", 1), "application/json", 409)
+	var list struct {
+		Total int
+		Items []struct {
+			Client string `json:"client_id"`
+			Roles  []string
+		}
+	}
+	json.Unmarshal([]byte(call(m.list, "GET", "/clients?search=900", "", "", "", 200)), &list)
+	if list.Total != 1 || len(list.Items[0].Roles) != 2 {
+		t.Fatal(list)
+	}
+	updated := strings.Replace(body, "{", `{"revision":1,`, 1)
+	call(m.save, "PUT", "/people/"+id, id, strings.Replace(updated, "active", "blacklisted", 1), "application/json", 200)
+	call(m.save, "PUT", "/people/"+id, id, updated, "application/json", 409)
+	got := call(m.get, "GET", "/people/"+id, id, "", "", 200)
+	if !strings.Contains(got, list.Items[0].Client) || !strings.Contains(got, "blacklisted") {
+		t.Fatal(got)
+	}
+	var b bytes.Buffer
+	writer := multipart.NewWriter(&b)
+	writer.WriteField("kind", "Паспорт")
+	writer.WriteField("number", "001234")
+	f, _ := writer.CreateFormFile("files", "scan.pdf")
+	fmt.Fprint(f, "%PDF-1.4")
+	writer.Close()
+	call(m.upload, "POST", "/people/"+id+"/documents", id, b.String(), writer.FormDataContentType(), 201)
+	var docs struct {
+		Items []struct {
+			ID    string
+			Files []struct{ ID string }
+		}
+	}
+	json.Unmarshal([]byte(call(m.documents, "GET", "/documents", id, "", "", 200)), &docs)
+	doc := docs.Items[0]
+	if call(m.download, "GET", "/files", doc.Files[0].ID, "", "", 200) != "%PDF-1.4" {
+		t.Fatal("wrong download")
+	}
+	call(m.archive, "PATCH", "/documents", doc.ID, `{"archived":true}`, "application/json", 200)
+}

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import {
   ArrowRight,
   LayoutGrid,
+  BriefcaseBusiness,
   UsersRound,
   Blocks,
   LogOut,
@@ -24,6 +25,7 @@ import { Workspace, type Action } from './model'
 import { Page, Slots, Wait } from './Parts'
 import { Employees, Plugins } from './Views'
 import { Dialog } from './Dialog'
+import { Clients } from './Clients'
 function Brand() {
   return (
     <a className="brand" href="#overview">
@@ -118,6 +120,16 @@ function Shell({ user }: { user: User }) {
   }
   const pages = plugins.list.filter((p) => p.views.page)
   const sections = [
+    ...(can('people.read')
+      ? [
+          {
+            id: 'clients',
+            title: 'Клиенты',
+            icon: BriefcaseBusiness,
+            detail: 'Клиентская база и статусы',
+          },
+        ]
+      : []),
     {
       id: 'plugins',
       title: 'Расширения',
@@ -145,7 +157,11 @@ function Shell({ user }: { user: User }) {
     { id: 'overview', title: 'Обзор', icon: LayoutGrid },
     ...sections,
   ]
-  const current = nav.find((x) => x.id === hash) || nav[0]!
+  const current =
+    nav.find(
+      (x) =>
+        x.id === hash || (x.id === 'clients' && hash.startsWith(x.id + '/')),
+    ) || nav[0]!
   const extension = pages.find((p) => 'module/' + p.plugin.id === current.id)
   const local = instance === 'waypay-demo'
   return (
@@ -234,6 +250,9 @@ function Shell({ user }: { user: User }) {
             </div>
             <Slots slot="overview" list={plugins.list} />
           </Page>
+        )}
+        {current.id === 'clients' && (
+          <Clients id={hash.split('/')[1] || ''} key={hash} />
         )}
         {current.id === 'employees' && <Employees />}
         {current.id === 'plugins' && <Plugins error={plugins.error} />}

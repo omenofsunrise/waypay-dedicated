@@ -86,13 +86,14 @@ export async function api<T = void>(
   )
     throw Error('Недопустимый адрес')
   const headers = new Headers({ Authorization: 'Bearer ' + token })
-  if (body) headers.set('Content-Type', 'application/json')
+  if (body && !(body instanceof FormData))
+    headers.set('Content-Type', 'application/json')
   if (key) headers.set('Idempotency-Key', key)
   const sent = token
   const response = await fetch(path, {
     headers,
     method,
-    body: JSON.stringify(body),
+    body: body instanceof FormData ? body : JSON.stringify(body),
     redirect: 'error',
     cache: 'no-store',
     signal: AbortSignal.timeout(15000),
@@ -112,6 +113,8 @@ export async function api<T = void>(
     )
   }
   if (response.status === 204) return undefined as T
+  if (response.headers.get('Content-Disposition')?.startsWith('attachment'))
+    return (await response.blob()) as T
   return response.json()
 }
 export function useData<T>(path: string | null, revision = 0) {
