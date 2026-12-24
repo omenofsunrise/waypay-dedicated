@@ -95,12 +95,6 @@ func ensureJournal(ctx context.Context, conn *sql.Conn) error {
 	`); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE schema_migrations SET checksum = $1
-		WHERE module = 'persons' AND version = 1 AND name = 'create_persons' AND checksum IS NULL
-	`, "a45a224ff181f9b8b191c3d893c538236b73dde6de2e9616da2048938006cb6e"); err != nil {
-		return err
-	}
 	return tx.Commit()
 }
 

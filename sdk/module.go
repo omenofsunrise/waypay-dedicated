@@ -18,6 +18,7 @@ type Manifest struct {
 	Name        string
 	Version     string
 	DependsOn   []string
+	Requested   []string // non-nil for signed extension manifests
 	Permissions []Permission
 	Roles       []Role
 }
@@ -44,6 +45,8 @@ type Context struct {
 	RegisterWorker       func(Worker) error
 	RegisterCommand      func(Command) error
 	DeclareHook          func(string) error
+	DeclareOperation     func(name, permission string) error
+	Execute              Execute
 	RegisterHook         func(Hook) error
 	RunHooks             func(context.Context, string, json.RawMessage, func(json.RawMessage) error) (json.RawMessage, error)
 }

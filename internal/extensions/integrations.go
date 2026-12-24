@@ -165,6 +165,7 @@ func newCallback(rawURL, tokenFile string, timeout time.Duration) (*callback, er
 func (m *externalModule) Manifest() sdk.Manifest {
 	return sdk.Manifest{
 		Name: m.manifest.ID, Version: m.manifest.Version,
+		Requested: append([]string{}, m.manifest.Permissions...),
 		DependsOn: slices.Sorted(maps.Keys(m.manifest.Requires)),
 	}
 }
@@ -217,7 +218,7 @@ func (m *externalModule) callHook(ctx context.Context, hook HookDeclaration, dat
 		return nil, err
 	}
 	defer response.Body.Close()
-	if response.StatusCode == http.StatusNoContent {
+	if response.StatusCode == http.StatusNoContent && !strings.Contains(hook.Point, ".v1.Replace") {
 		return data, nil
 	}
 	if response.StatusCode != http.StatusOK {

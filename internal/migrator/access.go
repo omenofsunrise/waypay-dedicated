@@ -88,6 +88,7 @@ func (g SQLGrant) validate() error {
 	if !sqlIdentifier.MatchString(g.Schema) || !sqlIdentifier.MatchString(g.Table) ||
 		strings.HasPrefix(g.Schema, "pg_") || g.Schema == "information_schema" ||
 		g.Table == "employees" || g.Table == "employee_roles" || g.Table == "local_roles" || g.Table == "role_permissions" ||
+		g.Table == "employee_rules" || g.Table == "sessions" || g.Table == "requests" || g.Table == "workspace_plugins" ||
 		g.Table == "schema_migrations" || g.Table == "extension_sql_grants" ||
 		g.Table == "event_outbox" || g.Table == "event_subscriptions" ||
 		g.Table == "event_deliveries" || g.Table == "worker_leases" || g.Table == "extension_operations" {

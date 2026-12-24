@@ -15,6 +15,10 @@ func (k *Kernel) runHooks(ctx context.Context, point string, input json.RawMessa
 	if !exists {
 		return nil, fmt.Errorf("unknown hook point %q", point)
 	}
+	return k.apply(ctx, point, hooks, input, validate)
+}
+
+func (k *Kernel) apply(ctx context.Context, point string, hooks []sdk.Hook, input json.RawMessage, validate func(json.RawMessage) error) (json.RawMessage, error) {
 	for _, hook := range hooks {
 		if err := ctx.Err(); err != nil {
 			return nil, err

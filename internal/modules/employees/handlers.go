@@ -20,7 +20,6 @@ import (
 type employee struct {
 	ID         string   `json:"membership_id"`
 	User       *string  `json:"platform_user_id,omitempty"`
-	Person     *string  `json:"person_id,omitempty"`
 	Name       string   `json:"full_name"`
 	Department string   `json:"department"`
 	Position   string   `json:"position"`
@@ -71,10 +70,10 @@ func list[T any](w http.ResponseWriter, r *http.Request, db *sql.DB, query strin
 }
 
 func (m *Module) list(w http.ResponseWriter, r *http.Request) {
-	list(w, r, m.db, `SELECT e.id,e.platform_user_id,e.person_id,e.full_name,e.department,e.position,e.active,
+	list(w, r, m.db, `SELECT e.id,e.platform_user_id,e.full_name,e.department,e.position,e.active,
  ARRAY(SELECT role_name FROM employee_roles WHERE employee_id=e.id ORDER BY role_name)
  FROM employees e ORDER BY full_name,id`, func(rows *sql.Rows, e *employee) error {
-		return rows.Scan(&e.ID, &e.User, &e.Person, &e.Name, &e.Department, &e.Position, &e.Active, pq.Array(&e.Roles))
+		return rows.Scan(&e.ID, &e.User, &e.Name, &e.Department, &e.Position, &e.Active, pq.Array(&e.Roles))
 	})
 }
 
@@ -188,7 +187,6 @@ func (m *Module) save(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Email      string   `json:"email"`
 		ID         string   `json:"membership_id"`
-		Person     *string  `json:"person_id"`
 		Name       string   `json:"full_name"`
 		Department string   `json:"department"`
 		Position   string   `json:"position"`
@@ -214,17 +212,6 @@ func (m *Module) save(w http.ResponseWriter, r *http.Request) {
 		if !actor(r).Owner {
 			httpapi.WriteError(w, 403, "owner_required")
 			return
-		}
-		if in.Person != nil {
-			var present bool
-			if err := m.db.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM persons WHERE id=$1 AND NOT is_deleted)", *in.Person).Scan(&present); err != nil {
-				fail(w, err)
-				return
-			}
-			if !present {
-				httpapi.WriteError(w, 400, "invalid_person")
-				return
-			}
 		}
 		var count int
 		if err := m.db.QueryRowContext(r.Context(), `SELECT count(*) FROM local_roles WHERE name=ANY($1::text[])`, pq.Array(in.Roles)).Scan(&count); err != nil {
@@ -267,11 +254,11 @@ func (m *Module) save(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, 403, "owner_required")
 		return
 	}
-	query := `INSERT INTO employees(id,person_id,full_name,department,position) VALUES($1,$2,$3,$4,$5)`
+	query := `INSERT INTO employees(id,full_name,department,position) VALUES($1,$2,$3,$4)`
 	if update {
-		query = `UPDATE employees SET person_id=$2,full_name=$3,department=$4,position=$5 WHERE id=$1`
+		query = `UPDATE employees SET full_name=$2,department=$3,position=$4 WHERE id=$1`
 	}
-	if _, err = tx.ExecContext(ctx, query, in.ID, in.Person, in.Name, in.Department, in.Position); err != nil {
+	if _, err = tx.ExecContext(ctx, query, in.ID, in.Name, in.Department, in.Position); err != nil {
 		fail(w, err)
 		return
 	}

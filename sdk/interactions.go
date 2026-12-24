@@ -30,3 +30,14 @@ const (
 func (policy HookErrorPolicy) Valid() bool {
 	return policy == AbortOnHookError || policy == ContinueOnHookError
 }
+
+// Operation keeps the authenticated principal, target and retry key outside the
+// mutable request body. Only a replacement receives the complete envelope.
+type Operation struct {
+	Body       json.RawMessage `json:"body"`
+	Target     string          `json:"target,omitempty"`
+	Actor      string          `json:"actor"`
+	RequestKey string          `json:"request_key,omitempty"`
+	Disabled   []string        `json:"-"`
+}
+type Execute func(context.Context, string, Operation, func(json.RawMessage) (json.RawMessage, error)) (json.RawMessage, error)

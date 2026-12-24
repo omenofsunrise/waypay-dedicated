@@ -44,12 +44,12 @@ func TestPostgresMigrations(t *testing.T) {
 	defer db.Close()
 	if _, err := db.ExecContext(ctx, `
 		CREATE TABLE schema_migrations (
-			module TEXT NOT NULL, version INT NOT NULL, name TEXT NOT NULL,
+			module TEXT NOT NULL, version INT NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL,
 			applied_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (module, version)
 		);
 		CREATE TABLE persons (id INT PRIMARY KEY);
 		INSERT INTO persons VALUES (1);
-		INSERT INTO schema_migrations (module, version, name) VALUES ('persons', 1, 'create_persons');
+		INSERT INTO schema_migrations (module, version, name, checksum) VALUES ('persons', 1, 'create_persons',repeat('a',64));
 	`); err != nil {
 		t.Fatal(err)
 	}

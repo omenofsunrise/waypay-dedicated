@@ -31,16 +31,8 @@ import (
 
 var version = "dev"
 
-func main() {
-	if err := run(); err != nil && !errors.Is(err, context.Canceled) {
-		if len(os.Args) == 3 && os.Args[1] == "--managed-server" {
-			fmt.Println("error:", err)
-		}
-		log.Fatal(err)
-	}
-}
-
 type application struct {
+	home     http.HandlerFunc
 	reporter *reporting.Reporter
 	db       *sql.DB
 	auth     *auth.Verifier
@@ -256,7 +248,10 @@ func (app application) prepare(ctx context.Context, packages []extensions.Packag
 func (app application) serve(ctx context.Context, stop context.CancelFunc, k *kernel.Kernel, runtime *extensions.Runtime, versions map[string]string) error {
 	mux := k.BuildMux()
 	mux.HandleFunc("GET /assets/{asset}", uiAsset)
-	mux.HandleFunc("GET /{$}", app.connect)
+	if app.home == nil {
+		app.home = app.connect
+	}
+	mux.HandleFunc("GET /{$}", app.home)
 	if runtime != nil {
 		mux.HandleFunc("GET /_waypay/ready", func(w http.ResponseWriter, r *http.Request) {
 			if ctx.Err() != nil || app.db.PingContext(r.Context()) != nil || runtime.Ready(r.Context()) != nil {

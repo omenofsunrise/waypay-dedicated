@@ -50,6 +50,7 @@ func (k *Kernel) LoadAll(modules []sdk.Module) error {
 
 	permissions := maps.Clone(k.permissions)
 	hooks := maps.Clone(k.hooks)
+	operations := maps.Clone(k.operations)
 	roles := make(map[string]rbac.Role)
 	routes := slices.Clone(k.routes)
 	workers := slices.Clone(k.workers)
@@ -152,6 +153,26 @@ func (k *Kernel) LoadAll(modules []sdk.Module) error {
 				hooks[point] = nil
 				return nil
 			},
+			DeclareOperation: func(op, perm string) (err error) {
+				defer func() { recordError(err) }()
+				if _, ok := permissions[perm]; !ok || !strings.HasPrefix(op, name+".v1.") || !ownedInteraction(name, op) || op == name+".v1." {
+					return fmt.Errorf("invalid operation %s (%s)", op, perm)
+				}
+				for _, point := range phases(op) {
+					if _, exists := hooks[point]; exists {
+						return fmt.Errorf("duplicate operation point %s", point)
+					}
+					hooks[point] = nil
+					operations[point] = perm
+				}
+				return nil
+			},
+			Execute: func(ctx context.Context, op string, request sdk.Operation, core func(json.RawMessage) (json.RawMessage, error)) (json.RawMessage, error) {
+				if !strings.HasPrefix(op, name+".v1.") || k.operations[phases(op)[0]] == "" || core == nil {
+					return nil, fmt.Errorf("unknown operation %s", op)
+				}
+				return k.execute(ctx, op, request, core)
+			},
 			RegisterHook: func(hook sdk.Hook) (err error) {
 				defer func() { recordError(err) }()
 				existing, exists := hooks[hook.Point]
@@ -160,6 +181,23 @@ func (k *Kernel) LoadAll(modules []sdk.Module) error {
 				}
 				if hook.Name == "" || strings.Contains(hook.Name, "/") || hook.Handle == nil || !hook.OnError.Valid() {
 					return fmt.Errorf("invalid subscriber %q for hook point %q", hook.Name, hook.Point)
+				}
+				if perm := operations[hook.Point]; perm != "" {
+					owner, _, _ := strings.Cut(hook.Point, ".v1.")
+					if name != owner && !slices.Contains(item.manifest.DependsOn, owner) {
+						return fmt.Errorf("%s must require %s", name, owner)
+					}
+					if item.manifest.Requested != nil && !slices.Contains(item.manifest.Requested, perm) {
+						return fmt.Errorf("%s must request %s for %s", name, perm, hook.Point)
+					}
+					if strings.HasPrefix(hook.Point, owner+".v1.Replace") {
+						if hook.OnError != sdk.AbortOnHookError {
+							return fmt.Errorf("replacement %s must abort on failure", hook.Point)
+						}
+						if len(existing) > 0 {
+							return fmt.Errorf("%s: conflicting providers %s and %s", hook.Point, existing[0].Name, name)
+						}
+					}
 				}
 				hook.Name = name + "/" + hook.Name
 				for _, old := range existing {
@@ -243,6 +281,7 @@ func (k *Kernel) LoadAll(modules []sdk.Module) error {
 		}
 	}
 	k.mux, k.permissions, k.routes, k.workers, k.hooks = mux, permissions, routes, workers, hooks
+	k.operations = operations
 	k.subscriptions = subscriptions
 	for _, name := range order {
 		k.modules[name] = true

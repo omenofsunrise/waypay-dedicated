@@ -18,6 +18,7 @@ type Kernel struct {
 	routes        []sdk.Route
 	workers       []sdk.Worker
 	subscriptions []sdk.Subscription
+	operations    map[string]string
 	hooks         map[string][]sdk.Hook
 	permissions   map[string]sdk.Permission
 	modules       map[string]bool
@@ -34,14 +35,15 @@ func New(
 	authVerifier *auth.Verifier,
 ) *Kernel {
 	return &Kernel{
-		rbac:     rbacEngine,
-		migrator: mig,
-		db:       db,
-		log:      log,
-		mux:      http.NewServeMux(),
-		modules:  map[string]bool{},
-		hooks:    map[string][]sdk.Hook{},
-		auth:     authVerifier,
+		rbac:       rbacEngine,
+		migrator:   mig,
+		db:         db,
+		log:        log,
+		mux:        http.NewServeMux(),
+		modules:    map[string]bool{},
+		operations: map[string]string{},
+		hooks:      map[string][]sdk.Hook{},
+		auth:       authVerifier,
 		permissions: map[string]sdk.Permission{
 			rbac.ManageExtensions: {
 				Key: rbac.ManageExtensions, Description: "Manage extensions for this instance",

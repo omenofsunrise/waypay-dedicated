@@ -58,7 +58,7 @@ func (m *module) Register(c *sdk.Context) error {
 }
 func allowed(r *http.Request, p extensions.Package) bool {
 	u, _ := r.Context().Value(rbac.UserKey).(rbac.User)
-	return slices.Contains(u.Roles, rbac.InstanceAdmin) || slices.Contains(u.Permissions, p.Manifest.UI.Permission)
+	return !slices.Contains(u.Denied, p.Manifest.UI.Permission) && (slices.Contains(u.Roles, rbac.InstanceAdmin) || slices.Contains(u.Permissions, p.Manifest.UI.Permission))
 }
 func (m *module) list(w http.ResponseWriter, r *http.Request) {
 	rows, err := m.db.QueryContext(r.Context(), "SELECT module,enabled,settings FROM workspace_plugins")
@@ -96,7 +96,7 @@ func (m *module) list(w http.ResponseWriter, r *http.Request) {
 		for k := range p.Manifest.UI.Settings {
 			settings[k] = opt.Settings[k]
 		}
-		items = append(items, map[string]any{"id": id, "version": p.Manifest.Version, "sha256": p.SHA256, "ui": p.Manifest.UI, "enabled": opt.Enabled == nil || *opt.Enabled, "settings": settings})
+		items = append(items, map[string]any{"id": id, "version": p.Manifest.Version, "sha256": p.SHA256, "ui": p.Manifest.UI, "hooks": p.Manifest.Hooks, "enabled": opt.Enabled == nil || *opt.Enabled, "settings": settings})
 	}
 	httpapi.WriteJSON(w, 200, map[string]any{"items": items})
 }

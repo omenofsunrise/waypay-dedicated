@@ -10,6 +10,7 @@ const (
 )
 
 type User struct {
+	Denied       []string
 	Local        bool
 	Owner        bool
 	MembershipID string
@@ -45,6 +46,9 @@ func (e *Engine) HasRole(name string) bool {
 }
 
 func (e *Engine) Can(u User, perm string) bool {
+	if contains(u.Denied, perm) {
+		return false
+	}
 	if u.Local {
 		return contains(u.Roles, InstanceAdmin) || (perm != ManageExtensions && contains(u.Permissions, perm))
 	}

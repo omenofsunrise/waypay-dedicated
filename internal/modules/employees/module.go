@@ -30,7 +30,7 @@ func New(platform, audience string) sdk.Module {
 }
 
 func (m *Module) Manifest() sdk.Manifest {
-	return sdk.Manifest{Name: "employees", Version: "1.0.0", DependsOn: []string{"persons"}, Permissions: []sdk.Permission{
+	return sdk.Manifest{Name: "employees", Version: "1.0.0", Permissions: []sdk.Permission{
 		{Key: read, Description: "Просмотр сотрудников"},
 		{Key: manage, Description: "Управление сотрудниками и ролями"},
 	}}
@@ -38,7 +38,7 @@ func (m *Module) Manifest() sdk.Manifest {
 
 func (m *Module) Register(c *sdk.Context) error {
 	m.db, m.permissions = c.DB, c.Permissions
-	if err := c.Migrations.Register(sdk.Migration{Version: 1, Name: "employee_access", After: []string{"persons/1"}, UpSQL: schema}); err != nil {
+	if err := c.Migrations.Register(sdk.Migration{Version: 1, Name: "employee_access", UpSQL: schema}, sdk.Migration{Version: 2, Name: "employee_rules", UpSQL: rules}); err != nil {
 		return err
 	}
 	for _, route := range []sdk.Route{
@@ -47,6 +47,7 @@ func (m *Module) Register(c *sdk.Context) error {
 		{Method: "POST", Path: "/employees", RequiredPerm: manage, Handler: m.save},
 		{Method: "PUT", Path: "/employees/{id}", RequiredPerm: manage, Handler: m.save},
 		{Method: "PATCH", Path: "/employees/{id}/status", RequiredPerm: manage, Handler: m.status},
+		{Method: "PUT", Path: "/employees/{id}/rule", RequiredPerm: manage, Handler: m.rule},
 		{Method: "GET", Path: "/permissions", RequiredPerm: manage, Handler: m.catalog},
 		{Method: "GET", Path: "/roles", RequiredPerm: manage, Handler: m.roles},
 		{Method: "POST", Path: "/roles", RequiredPerm: manage, Handler: m.saveRole},
@@ -70,7 +71,9 @@ func (m *Module) me(w http.ResponseWriter, r *http.Request) {
 	if u.Local && slices.Contains(u.Roles, rbac.InstanceAdmin) {
 		u.Permissions = nil
 		for _, p := range m.permissions() {
-			u.Permissions = append(u.Permissions, p.Key)
+			if !slices.Contains(u.Denied, p.Key) {
+				u.Permissions = append(u.Permissions, p.Key)
+			}
 		}
 	}
 	httpapi.WriteJSON(w, 200, map[string]any{"user_id": u.ID, "membership_id": u.MembershipID, "owner": u.Owner, "roles": u.Roles, "permissions": u.Permissions})
@@ -80,7 +83,6 @@ const schema = `
 CREATE TABLE employees (
  id uuid PRIMARY KEY,
  platform_user_id uuid,
- person_id uuid REFERENCES persons(id),
  full_name text NOT NULL CHECK(btrim(full_name)<>''),
  department text NOT NULL DEFAULT '',
  position text NOT NULL DEFAULT '',

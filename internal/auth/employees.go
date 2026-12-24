@@ -36,9 +36,12 @@ func (v *Verifier) localUser(ctx context.Context, identity claims) (rbac.User, e
 	err := v.db.QueryRowContext(ctx, `
  SELECT e.platform_user_id::text,
  ARRAY(SELECT role_name FROM employee_roles WHERE employee_id=e.id ORDER BY role_name),
- ARRAY(SELECT DISTINCT p.permission FROM role_permissions p JOIN employee_roles a USING(role_name) WHERE a.employee_id=e.id ORDER BY p.permission)
+ ARRAY((SELECT p.permission FROM role_permissions p JOIN employee_roles a USING(role_name) WHERE a.employee_id=e.id
+        UNION SELECT permission_code FROM employee_rules WHERE employee_id=e.id AND effect='allow')
+       EXCEPT SELECT permission_code FROM employee_rules WHERE employee_id=e.id AND effect='deny' ORDER BY 1),
+ ARRAY(SELECT permission_code FROM employee_rules WHERE employee_id=e.id AND effect='deny')
  FROM employees e WHERE e.id=$1 AND e.active AND (e.platform_user_id IS NULL OR e.platform_user_id=$2)
- `, user.MembershipID, user.ID).Scan(&linked, pq.Array(&user.Roles), pq.Array(&user.Permissions))
+ `, user.MembershipID, user.ID).Scan(&linked, pq.Array(&user.Roles), pq.Array(&user.Permissions), pq.Array(&user.Denied))
 	if errors.Is(err, sql.ErrNoRows) {
 		return rbac.User{}, ErrDenied
 	}
