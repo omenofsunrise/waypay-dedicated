@@ -109,6 +109,18 @@ func (k *Kernel) LoadAll(modules []sdk.Module) error {
 		}
 		registerRoute := func(route sdk.Route) (err error) {
 			defer func() { recordError(err) }()
+			if route.Policy != nil {
+				if err := route.Policy.Validate(); err != nil {
+					return err
+				}
+				for _, keys := range [][]string{route.Policy.Rules, route.Policy.DenyRules} {
+					for _, key := range keys {
+						if _, ok := permissions[key]; !ok {
+							return fmt.Errorf("unknown rule %q", key)
+						}
+					}
+				}
+			}
 			if route.RequiredPerm != "" {
 				if _, exists := permissions[route.RequiredPerm]; !exists {
 					return fmt.Errorf("route %s %s references unknown permission %q", route.Method, route.Path, route.RequiredPerm)
@@ -121,7 +133,7 @@ func (k *Kernel) LoadAll(modules []sdk.Module) error {
 			return nil
 		}
 		ctx := &sdk.Context{
-			DB:         k.db,
+			DB: k.db, Authorize: k.rbac.Authorize,
 			Log:        k.log,
 			Migrations: migrations,
 			Permissions: func() []sdk.Permission {
@@ -134,12 +146,12 @@ func (k *Kernel) LoadAll(modules []sdk.Module) error {
 			RegisterRoute: registerRoute,
 			RegisterCommand: func(command sdk.Command) (err error) {
 				defer func() { recordError(err) }()
-				if !ownedInteraction(name, command.Name) || command.RequiredPerm == "" {
+				if !ownedInteraction(name, command.Name) || (command.RequiredPerm == "" && command.Policy == nil) {
 					return fmt.Errorf("invalid command %q or missing permission", command.Name)
 				}
 				return registerRoute(sdk.Route{
 					Method: http.MethodPost, Path: "/extensions/commands/" + command.Name,
-					RequiredPerm: command.RequiredPerm, Handler: command.Handler,
+					RequiredPerm: command.RequiredPerm, Policy: command.Policy, Handler: command.Handler,
 				})
 			},
 			DeclareHook: func(point string) (err error) {
@@ -171,6 +183,11 @@ func (k *Kernel) LoadAll(modules []sdk.Module) error {
 				if !strings.HasPrefix(op, name+".v1.") || k.operations[phases(op)[0]] == "" || core == nil {
 					return nil, fmt.Errorf("unknown operation %s", op)
 				}
+				u, ok := ctx.Value(rbac.UserKey).(rbac.User)
+				if !ok || u.ID == "" || !k.rbac.Can(u, k.operations[phases(op)[0]]) || (request.Policy != nil && !k.rbac.Authorize(ctx, *request.Policy, request.Attributes)) {
+					return nil, errors.New("operation access denied")
+				}
+				request.Actor = u.ID
 				return k.execute(ctx, op, request, core)
 			},
 			RegisterHook: func(hook sdk.Hook) (err error) {
@@ -285,6 +302,9 @@ func (k *Kernel) LoadAll(modules []sdk.Module) error {
 	k.subscriptions = subscriptions
 	for _, name := range order {
 		k.modules[name] = true
+		if m := byName[name].manifest; m.Requested != nil {
+			k.extensions = append(k.extensions, m)
+		}
 		k.log("module registered", "name", name, "version", byName[name].manifest.Version)
 	}
 	return nil
@@ -304,6 +324,16 @@ func (k *Kernel) addRoute(mux *http.ServeMux, route sdk.Route) (err error) {
 	}
 
 	handler := route.Handler
+	if route.Policy != nil {
+		handler = func(w http.ResponseWriter, r *http.Request) {
+			attrs := sdk.Attributes{Environment: map[string]string{"method": r.Method, "route": route.Path}}
+			if !k.rbac.Authorize(r.Context(), *route.Policy, attrs) {
+				http.Error(w, "forbidden", 403)
+				return
+			}
+			route.Handler(w, r)
+		}
+	}
 	if route.RequiredPerm != "" {
 		handler = k.requirePerm(route.RequiredPerm, handler)
 	}

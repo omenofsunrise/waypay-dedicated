@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
-	"slices"
 	"sort"
 
 	"waypay_dedicated/internal/extensions"
@@ -14,8 +13,9 @@ import (
 )
 
 type module struct {
-	db      *sql.DB
-	plugins map[string]extensions.Package
+	db        *sql.DB
+	authorize sdk.Authorize
+	plugins   map[string]extensions.Package
 }
 type options struct {
 	Enabled  *bool             `json:"enabled"`
@@ -35,6 +35,7 @@ func New(packages []extensions.Package) sdk.Module {
 func (m *module) Manifest() sdk.Manifest { return sdk.Manifest{Name: "workspace", Version: "1.0.0"} }
 func (m *module) Register(c *sdk.Context) error {
 	m.db = c.DB
+	m.authorize = c.Authorize
 	if err := c.Migrations.Register(sdk.Migration{Version: 1, Name: "workspace_plugins", UpSQL: `
  CREATE TABLE workspace_plugins (
  module text PRIMARY KEY,
@@ -56,9 +57,17 @@ func (m *module) Register(c *sdk.Context) error {
 	}
 	return nil
 }
-func allowed(r *http.Request, p extensions.Package) bool {
-	u, _ := r.Context().Value(rbac.UserKey).(rbac.User)
-	return !slices.Contains(u.Denied, p.Manifest.UI.Permission) && (slices.Contains(u.Roles, rbac.InstanceAdmin) || slices.Contains(u.Permissions, p.Manifest.UI.Permission))
+func (m *module) allowed(r *http.Request, p extensions.Package) bool {
+	ui := p.Manifest.UI
+	attrs := sdk.Attributes{Resource: map[string]string{"module": p.Manifest.ID}, Environment: map[string]string{"method": r.Method}}
+	return m.authorize(r.Context(), sdk.Policy{Rules: []string{ui.Permission}}, attrs) && (ui.Policy == nil || m.authorize(r.Context(), *ui.Policy, attrs))
+}
+func (m *module) fieldAllowed(r *http.Request, p extensions.Package, key string) bool {
+	policy, restricted := p.Manifest.UI.Fields[key]
+	if !restricted {
+		return true
+	}
+	return m.authorize(r.Context(), policy, sdk.Attributes{Resource: map[string]string{"module": p.Manifest.ID, "field": key}, Environment: map[string]string{"method": r.Method}})
 }
 func (m *module) list(w http.ResponseWriter, r *http.Request) {
 	rows, err := m.db.QueryContext(r.Context(), "SELECT module,enabled,settings FROM workspace_plugins")
@@ -84,7 +93,7 @@ func (m *module) list(w http.ResponseWriter, r *http.Request) {
 	}
 	ids := []string{}
 	for id, p := range m.plugins {
-		if allowed(r, p) {
+		if m.allowed(r, p) {
 			ids = append(ids, id)
 		}
 	}
@@ -93,17 +102,24 @@ func (m *module) list(w http.ResponseWriter, r *http.Request) {
 	for _, id := range ids {
 		p, opt := m.plugins[id], prefs[id]
 		settings := map[string]string{}
-		for k := range p.Manifest.UI.Settings {
+		ui := *p.Manifest.UI
+		ui.Settings = map[string]string{}
+		ui.Fields = nil
+		for k, label := range p.Manifest.UI.Settings {
+			if !m.fieldAllowed(r, p, k) {
+				continue
+			}
+			ui.Settings[k] = label
 			settings[k] = opt.Settings[k]
 		}
-		items = append(items, map[string]any{"id": id, "version": p.Manifest.Version, "sha256": p.SHA256, "ui": p.Manifest.UI, "hooks": p.Manifest.Hooks, "enabled": opt.Enabled == nil || *opt.Enabled, "settings": settings})
+		items = append(items, map[string]any{"id": id, "version": p.Manifest.Version, "sha256": p.SHA256, "ui": ui, "hooks": p.Manifest.Hooks, "enabled": opt.Enabled == nil || *opt.Enabled, "settings": settings})
 	}
 	httpapi.WriteJSON(w, 200, map[string]any{"items": items})
 }
 func (m *module) load(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	p, ok := m.plugins[id]
-	if !ok || p.SHA256 != r.PathValue("sha") || !allowed(r, p) {
+	if !ok || p.SHA256 != r.PathValue("sha") || !m.allowed(r, p) {
 		http.NotFound(w, r)
 		return
 	}
@@ -121,7 +137,7 @@ func (m *module) load(w http.ResponseWriter, r *http.Request) {
 func (m *module) save(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	p, ok := m.plugins[id]
-	if !ok {
+	if !ok || !m.allowed(r, p) {
 		http.NotFound(w, r)
 		return
 	}
@@ -135,6 +151,10 @@ func (m *module) save(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for k, v := range opt.Settings {
+		if !m.fieldAllowed(r, p, k) {
+			httpapi.WriteError(w, 403, "Нет доступа к настройке")
+			return
+		}
 		if _, ok := p.Manifest.UI.Settings[k]; !ok || len(v) > 1024 {
 			httpapi.WriteError(w, 400, "Проверьте параметры")
 			return

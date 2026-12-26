@@ -93,6 +93,9 @@ type externalModule struct {
 }
 
 func makeExternalModule(manifest Manifest, local Integration) (*externalModule, error) {
+	if err := manifest.validateAccess(); err != nil {
+		return nil, err
+	}
 	module := &externalModule{manifest: manifest}
 	if len(manifest.Hooks) > 0 {
 		hooks, err := newCallback(local.HookURL, local.HookTokenFile, 3*time.Second)
@@ -163,7 +166,11 @@ func newCallback(rawURL, tokenFile string, timeout time.Duration) (*callback, er
 }
 
 func (m *externalModule) Manifest() sdk.Manifest {
-	return sdk.Manifest{
+	var roles []sdk.Role
+	for _, name := range m.manifest.Roles {
+		roles = append(roles, sdk.Role{Name: name})
+	}
+	return sdk.Manifest{Roles: roles, Permissions: m.manifest.Rules,
 		Name: m.manifest.ID, Version: m.manifest.Version,
 		Requested: append([]string{}, m.manifest.Permissions...),
 		DependsOn: slices.Sorted(maps.Keys(m.manifest.Requires)),
@@ -172,9 +179,13 @@ func (m *externalModule) Manifest() sdk.Manifest {
 
 func (m *externalModule) Register(ctx *sdk.Context) error {
 	for _, hook := range m.manifest.Hooks {
+		authorize := ctx.Authorize
 		if err := ctx.RegisterHook(sdk.Hook{
 			Name: hook.Name, Point: hook.Point, Order: hook.Order, OnError: hook.OnError,
 			Handle: func(ctx context.Context, data json.RawMessage) (json.RawMessage, error) {
+				if hook.Policy != nil && !authorize(ctx, *hook.Policy, sdk.Attributes{Environment: map[string]string{"hook": hook.Point}, Resource: map[string]string{"module": m.manifest.ID}}) {
+					return nil, fmt.Errorf("hook access denied")
+				}
 				return m.callHook(ctx, hook, data)
 			},
 		}); err != nil {

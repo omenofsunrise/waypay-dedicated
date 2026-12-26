@@ -1,0 +1,243 @@
+.cl-tools,
+.cl-footer,
+.cl-phone,
+.all-clients {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.cl-tools,
+.cl-footer,
+.recent > .line {
+  padding: 20px var(--pad);
+}
+.search,
+.filter {
+  position: relative;
+  min-width: 0;
+}
+.search {
+  flex: 1;
+}
+.cl-tools svg {
+  position: absolute;
+  top: 50%;
+  left: 15px;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+}
+.cl-tools input,
+.cl-tools select {
+  padding-left: 46px;
+  min-height: 48px;
+}
+.filter select {
+  appearance: none;
+  padding-right: 44px;
+}
+.filter svg:last-child {
+  left: auto;
+  right: 12px;
+}
+.client-list table {
+  table-layout: fixed;
+}
+.client-list th:first-child {
+  width: 34%;
+}
+.client-list th:nth-child(2) {
+  width: 26%;
+}
+.client-list th:nth-child(3) {
+  width: 18%;
+}
+.client-list th:last-child {
+  width: 52px;
+}
+.client-list td:last-child {
+  color: #9ca3af;
+}
+.client-list td:last-child svg {
+  display: block;
+}
+.client-list tbody tr {
+  cursor: pointer;
+}
+.client-list tbody tr:is(:hover, :focus-within) {
+  background: #f3fbfb;
+}
+.client-list tr:hover :is(.cl-name, td:last-child) {
+  color: var(--accent);
+}
+.identity {
+  gap: 13px;
+}
+.cl-name {
+  color: var(--ink);
+  font-weight: 720;
+}
+.cl-name:hover,
+.cl-phone:hover,
+.cl-mail:hover,
+.all-clients:hover {
+  text-decoration: underline;
+  color: var(--deep);
+}
+.cl-phone,
+.cl-mail {
+  width: fit-content;
+  max-width: 100%;
+}
+.cl-phone {
+  font-weight: 600;
+  gap: 8px;
+}
+.cl-phone svg,
+.cl-mobile {
+  display: none;
+}
+.cl-mail,
+.cl-muted,
+.cl-footer {
+  color: var(--muted);
+  font-size: 15px;
+}
+.cl-mail {
+  display: block;
+  margin-top: 3px;
+}
+.cl-footer {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding-block: 16px;
+}
+.all-clients {
+  color: var(--accent);
+  justify-content: center;
+  padding: 16px;
+  font-size: 15px;
+  font-weight: 700;
+  gap: 8px;
+}
+.all-clients svg {
+  width: 18px;
+}
+.client-list .empty {
+  border-top: 1px solid var(--line);
+}
+@media (min-width: 851px) and (max-width: 1050px) {
+  .client-list :is(td, th) {
+    padding-inline: 8px;
+  }
+  .client-list :is(td, th):first-child {
+    padding-left: 18px;
+  }
+  .client-list th:nth-child(2) {
+    width: 24%;
+  }
+  .client-list th:last-child {
+    width: 36px;
+  }
+  .client-list th:first-child {
+    width: 31%;
+  }
+}
+@media (max-width: 850px) {
+  .cl-tools,
+  .recent > .line {
+    padding-block: 16px;
+  }
+  .client-list tr {
+    grid-template-columns: minmax(0, 1fr) 22px;
+    align-items: center;
+    border-top: 1px solid var(--line);
+    gap: 6px;
+  }
+  .client-list td:first-child {
+    grid-column: 1;
+  }
+  .client-list td:last-child {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .client-list td:nth-child(2) {
+    grid-row: 3;
+    grid-column: 1/-1;
+  }
+  .client-list td:nth-child(3) {
+    grid-column: 1/-1;
+    color: var(--muted);
+    font-size: 14px;
+  }
+  .client-list td:nth-child(4) {
+    grid-column: 1/-1;
+    grid-row: 2;
+  }
+  .cl-name {
+    font-size: 17px;
+  }
+  .cl-phone,
+  .cl-mail {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    margin: 0;
+    color: var(--deep);
+  }
+  .cl-phone {
+    font-size: 17px;
+    font-weight: 700;
+  }
+  .cl-phone svg,
+  .cl-mobile {
+    display: inline;
+  }
+  .cl-footer,
+  .all-clients {
+    border-top: 1px solid var(--line);
+  }
+}
+@media (max-width: 620px) {
+  .cl-tools {
+    display: grid;
+    grid-template-columns: 100%;
+    gap: 10px;
+  }
+  .cl-tools select {
+    width: 100%;
+  }
+  .cl-panel {
+    border: none;
+    box-shadow: none;
+    background: transparent;
+  }
+  .cl-tools,
+  .cl-footer {
+    padding: 0;
+    border: 0;
+  }
+  .cl-panel tbody tr,
+  .cl-panel .empty {
+    margin-block: 12px;
+    background: white;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+  }
+  .recent > .line .primary {
+    width: 100%;
+  }
+  .recent > .line {
+    gap: 14px;
+  }
+  .recent h2 {
+    font-size: 20px;
+  }
+  .cl-footer .actions {
+    gap: 6px;
+  }
+}
+.directory input:user-invalid {
+  border-color: #dc2626;
+  background: #fef2f2;
+}

@@ -21,6 +21,9 @@ import (
 //go:embed schema.sql
 var schema string
 
+//go:embed links.sql
+var links string
+
 type module struct{ db *sql.DB }
 
 func New() sdk.Module { return &module{} }
@@ -34,7 +37,7 @@ func (*module) Manifest() sdk.Manifest {
 }
 func (m *module) Register(c *sdk.Context) error {
 	m.db = c.DB
-	if err := c.Migrations.Register(sdk.Migration{Version: 1, Name: "people", After: []string{"employees/2"}, UpSQL: schema}); err != nil {
+	if err := c.Migrations.Register(sdk.Migration{Version: 1, Name: "people", After: []string{"employees/2"}, UpSQL: schema}, sdk.Migration{Version: 2, Name: "employee_person", UpSQL: links}); err != nil {
 		return err
 	}
 	for _, a := range []struct {
@@ -61,7 +64,7 @@ func fail(w http.ResponseWriter, err error) {
 	case errors.Is(err, sql.ErrNoRows):
 		httpapi.WriteError(w, 404, "Запись не найдена")
 	case errors.As(err, &pg) && pg.Code == "23505":
-		msg := map[string]string{"one_phone": "Телефон уже указан в другой карточке", "one_primary": "Выберите один основной контакт каждого типа", "active_document": "Такой документ уже зарегистрирован", "staff_employee_id_key": "Сотрудник уже связан с другим человеком"}[pg.ConstraintName]
+		msg := map[string]string{"one_phone": "Телефон уже указан в другой карточке", "one_primary": "Выберите один основной контакт каждого типа", "active_document": "Такой документ уже зарегистрирован", "employees_person_id_key": "Сотрудник уже связан с другим человеком"}[pg.ConstraintName]
 		if msg == "" {
 			msg = "Проверьте повторяющиеся контакты и роли"
 		}
@@ -137,11 +140,17 @@ func validDate(s string) bool {
 	d, e := time.Parse(time.DateOnly, s)
 	return e == nil && d.Year() > 0 && !d.After(time.Now())
 }
+var personName = regexp.MustCompile(`^\p{L}[\p{L}\p{M}]*(?:[ '’-]\p{L}[\p{L}\p{M}]*)*$`)
+
 func (c *card) validate() string {
 	c.First = strings.TrimSpace(c.First)
 	c.Last = strings.TrimSpace(c.Last)
-	if c.First == "" || c.Last == "" || !validDate(c.Birth) || len(c.Contacts) > 30 {
-		return "Проверьте имя, фамилию, дату рождения и количество контактов"
+	c.Middle = strings.TrimSpace(c.Middle)
+	if !personName.MatchString(c.First) || !personName.MatchString(c.Last) || (c.Middle != "" && !personName.MatchString(c.Middle)) {
+		return "Проверьте ФИО. Допустимы буквы, пробелы, дефисы и апострофы"
+	}
+	if !validDate(c.Birth) || len(c.Contacts) > 30 {
+		return "Проверьте дату рождения и количество контактов"
 	}
 	primary := map[string]int{}
 	for i := range c.Contacts {
@@ -196,7 +205,7 @@ func (m *module) save(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	id := r.PathValue("id")
-	args := []any{c.Last, c.First, strings.TrimSpace(c.Middle), c.Birth, c.Registration, c.Actual, c.Archived}
+	args := []any{c.Last, c.First, c.Middle, c.Birth, c.Registration, c.Actual, c.Archived}
 	var rev int64
 	if id == "" {
 		err = tx.QueryRowContext(ctx, `INSERT INTO people.persons(last_name,first_name,middle_name,birth_date,registration_address,actual_address,archived)
@@ -214,7 +223,7 @@ func (m *module) save(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var old string
-	err = tx.QueryRowContext(ctx, "SELECT coalesce((SELECT employee_id::text FROM people.staff WHERE person_id=$1),'')", id).Scan(&old)
+	err = tx.QueryRowContext(ctx, "SELECT coalesce((SELECT id::text FROM employees WHERE person_id=$1),'')", id).Scan(&old)
 	if err != nil {
 		fail(w, err)
 		return
@@ -230,17 +239,24 @@ func (m *module) save(w http.ResponseWriter, r *http.Request) {
 			httpapi.WriteError(w, 403, "Недостаточно прав")
 			return
 		}
-		exec("DELETE FROM people.staff WHERE person_id=$1", id)
+		exec("UPDATE employees SET person_id=NULL WHERE person_id=$1", id)
 		if c.Employee != "" {
-			exec("INSERT INTO people.staff VALUES($1,$2)", id, c.Employee)
+			if err == nil {
+				var linked string
+				err = tx.QueryRowContext(ctx, "UPDATE employees SET person_id=$1 WHERE id=$2 AND person_id IS NULL RETURNING id", id, c.Employee).Scan(&linked)
+				if errors.Is(err, sql.ErrNoRows) {
+					httpapi.WriteError(w, 409, "Сотрудник не найден или уже связан с другой карточкой")
+					return
+				}
+			}
 		}
 	}
 	exec("DELETE FROM people.contacts WHERE person_id=$1", id)
 	for _, a := range c.Contacts {
 		exec("INSERT INTO people.contacts VALUES($1,$2,$3,$4)", id, a.Kind, a.Value, a.Primary)
 	}
-	exec("DELETE FROM people.roles WHERE person_id=$1", id)
-	exec("INSERT INTO people.roles SELECT $1,unnest($2::text[])", id, pq.Array(c.Roles))
+	exec("DELETE FROM people.person_roles WHERE person_id=$1", id)
+	exec("INSERT INTO people.person_roles SELECT $1,unnest($2::text[])", id, pq.Array(c.Roles))
 	if c.Client != "" {
 		exec(`INSERT INTO people.clients(person_id,state) VALUES($1,$2) ON CONFLICT(person_id) DO UPDATE SET state=excluded.state`, id, c.Client)
 	} else {

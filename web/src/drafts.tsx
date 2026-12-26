@@ -1,0 +1,109 @@
+import { displayDate, validateDate } from './date-input'
+import { RotateCcw } from 'lucide-react'
+import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react'
+import { formatRubles } from './rubles'
+import { instance } from './api'
+import { useWorkspace } from './model'
+
+type Snapshot<T> = { fields: Record<string, string>; extra: T }
+
+export function useDraft<T>(scope: string | null, valid: (value: T) => boolean) {
+  const { user } = useWorkspace()
+  const key = scope && JSON.stringify(['waypay.draft.v1', instance, user.user_id, scope])
+  const [initial] = useState(() => {
+    try {
+      const raw = key && localStorage.getItem(key)
+      if (!raw) return {}
+      const data: Snapshot<T> = JSON.parse(raw)
+      if (data.fields && Object.values(data.fields).every(v => typeof v === 'string') &&
+          valid(data.extra)) return { data }
+      return { invalid: true }
+    } catch {
+      return { invalid: true }
+    }
+  })
+  return { key, initial }
+}
+
+export function useDraftForm<T>(
+  storage: ReturnType<typeof useDraft<T>>,
+  extra: T,
+  reset: () => void,
+  busy: boolean,
+  notifyRestore = true,
+) {
+  const { key, initial } = storage
+  const form = useRef<HTMLFormElement>(null)
+  const previous = useRef<string | undefined>(undefined)
+  const cleared = useRef(false)
+  const [status, setStatus] = useState(initial.invalid ? 'error' : initial.data ? 'restored' : 'empty')
+  useEffect(() => {
+    if (status !== 'restored') return
+    const timer = window.setTimeout(() => setStatus('saved'), 2000)
+    return () => window.clearTimeout(timer)
+  }, [status])
+  const [, changed] = useReducer(n => n + 1, 0)
+  useLayoutEffect(() => {
+    if (!key || !form.current || cleared.current) return
+    const fields: Record<string, string> = {}
+    // Include disabled fields during preview and submission.
+    for (const input of form.current.querySelectorAll('input[name]')) {
+      if (!(input instanceof HTMLInputElement) || input.hasAttribute('data-price')) continue
+      const value = initial.data?.fields[input.name]
+      if (previous.current === undefined && typeof value === 'string') {
+        if (input.hasAttribute('data-calendar')) {
+          input.value = displayDate(value)
+          validateDate(input)
+        } else input.value = input.inputMode === 'decimal' ? formatRubles(value) : value
+      }
+      fields[input.name] = input.value
+    }
+    const next = JSON.stringify({ fields, extra })
+    const before = previous.current
+    previous.current = next
+    if (!before || next === before) return
+    try {
+      localStorage.setItem(key, next)
+      queueMicrotask(() => setStatus('saved'))
+    } catch {
+      queueMicrotask(() => setStatus('error'))
+    }
+  })
+
+  function clear() {
+    try {
+      if (key) localStorage.removeItem(key)
+      cleared.current = true
+      return true
+    } catch {
+      setStatus('error')
+      return false
+    }
+  }
+
+  function discard() {
+    if (window.confirm('Удалить этот черновик и очистить форму?') && clear()) reset()
+  }
+
+  return {
+    clear,
+    formProps: { ref: form, onInput: () => changed(), onBlur: () => changed() },
+    notice: (
+      <div className="line draft-notice">
+        {notifyRestore && status === 'restored' && (
+          <div className="draft-toast" role="status">Черновик восстановлен</div>
+        )}
+        {status === 'error' && (
+          <small role="alert">
+            Не удалось прочитать или сохранить черновик. Проверьте хранилище браузера.
+          </small>
+        )}
+        <button type="button" disabled={busy || status === 'empty'} onClick={discard}
+          aria-label="Сбросить заполненное" title="Сбросить заполненное">
+          <RotateCcw size={16} />
+          <span>Сбросить заполненное</span>
+        </button>
+      </div>
+    ),
+  }
+}

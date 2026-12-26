@@ -1,65 +1,60 @@
-import { RefreshCw, Blocks, Settings2 } from 'lucide-react'
+import { RefreshCw, Blocks, Settings2, UsersRound } from 'lucide-react'
 import { useData } from './api'
 import { useWorkspace, type Staff, type List } from './model'
-import { Page, Title, Wait, Create, Empty, Status } from './Parts'
+import { Page, Title, Wait, Empty, Status } from './Parts'
+
 export function Employees() {
   const { revision, can, open } = useWorkspace()
   const { data, error } = useData<List<Staff>>('/employees', revision)
   return (
     <>
-      <Title
-        actions={
-          <>
-            <Create perm="employees.manage" secondary action={{ kind: 'role' }}>
-              Новая роль
-            </Create>
-            <Create perm="employees.manage" action={{ kind: 'staff' }}>
-              Сотрудник
-            </Create>
-          </>
-        }
-      >
-        Сотрудники
-      </Title>
+      <Title>Сотрудники</Title>
       {data ? (
         <Page route="employees" data={data}>
-          <section className="card scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>Сотрудник</th>
-                  <th>Отдел</th>
-                  <th>Роли</th>
-                  <th>Доступ</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {data.items.map((x) => (
-                  <tr key={x.membership_id}>
-                    <td className="strong">
-                      {x.full_name}
-                      <small>{x.position}</small>
-                    </td>
-                    <td>{x.department}</td>
-                    <td>{x.roles?.join(', ')}</td>
-                    <td>
-                      <Status value={x.active ? 'Активен' : 'Заблокирован'} />
-                    </td>
-                    <td>
-                      {can('employees.manage') && (
-                        <button
-                          onClick={() => open({ kind: 'staff', employee: x })}
-                        >
-                          {x.active ? 'Заблокировать' : 'Разблокировать'}
-                        </button>
-                      )}
-                    </td>
+          <section className="card staff">
+            {data.items.length > 0 && (
+              <table aria-label="Список сотрудников">
+                <thead>
+                  <tr>
+                    <th>Сотрудник</th>
+                    <th>Отдел</th>
+                    <th>Роли</th>
+                    <th>Доступ</th>
+                    <th />
                   </tr>
-                ))}
-              </tbody>
-            </table>
-            {!data.items.length && <Empty>Сотрудники пока не добавлены</Empty>}
+                </thead>
+                <tbody>
+                  {data.items.map((x) => (
+                    <tr key={x.membership_id}>
+                      <td className="strong">
+                        {x.full_name}
+                        <small>{x.position}</small>
+                      </td>
+                      <td data-label="Отдел">{x.department || '—'}</td>
+                      <td data-label="Роли">{x.roles?.join(', ') || '—'}</td>
+                      <td data-label="Доступ">
+                        <Status value={x.active ? 'Активен' : 'Заблокирован'} />
+                      </td>
+                      <td>
+                        {can('employees.manage') && (
+                          <button
+                            onClick={() => open({ kind: 'staff', employee: x })}
+                          >
+                            {x.active ? 'Заблокировать' : 'Разблокировать'}
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            {!data.items.length && (
+              <Empty>
+                <UsersRound />
+                <h2>Сотрудников пока нет</h2>
+              </Empty>
+            )}
           </section>
         </Page>
       ) : (
@@ -86,7 +81,7 @@ export function Plugins({ error }: { error?: string }) {
       {plugins.map((p) => (
         <article key={p.plugin.id} className="card padded">
           <div className="line">
-            <h2>
+            <h2 className="identity">
               <Blocks />
               {p.plugin.ui.title} <small>v{p.plugin.version}</small>
             </h2>
@@ -129,7 +124,10 @@ export function Plugins({ error }: { error?: string }) {
       ))}
       {!plugins.length && !error && (
         <section className="card">
-          <Empty>Нет доступных расширений</Empty>
+          <Empty>
+            <Blocks />
+            <h2>Нет доступных расширений</h2>
+          </Empty>
         </section>
       )}
     </>

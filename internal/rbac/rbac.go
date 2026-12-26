@@ -10,13 +10,14 @@ const (
 )
 
 type User struct {
-	Denied       []string
-	Local        bool
-	Owner        bool
-	MembershipID string
-	ID           string
-	Roles        []string
-	Permissions  []string
+	Department, Position string
+	Denied               []string
+	Local                bool
+	Owner                bool
+	MembershipID         string
+	ID                   string
+	Roles                []string
+	Permissions          []string
 }
 
 type Role struct {
@@ -30,7 +31,7 @@ type Engine struct {
 
 func NewEngine() *Engine {
 	return &Engine{roles: map[string]Role{
-		InstanceAdmin: {Name: InstanceAdmin, Permissions: []string{ManageExtensions}},
+		"worker": {Name: "worker"}, "owner": {Name: "owner"}, InstanceAdmin: {Name: InstanceAdmin, Permissions: []string{ManageExtensions}},
 	}}
 }
 
@@ -48,6 +49,9 @@ func (e *Engine) HasRole(name string) bool {
 func (e *Engine) Can(u User, perm string) bool {
 	if contains(u.Denied, perm) {
 		return false
+	}
+	if u.Owner {
+		return true
 	}
 	if u.Local {
 		return contains(u.Roles, InstanceAdmin) || (perm != ManageExtensions && contains(u.Permissions, perm))

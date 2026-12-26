@@ -2,13 +2,18 @@ import { useEffect, useState } from 'react'
 import {
   ArrowRight,
   LayoutGrid,
-  BriefcaseBusiness,
+  ContactRound,
+  ShoppingBag,
+  Settings2,
+  CalendarDays,
   UsersRound,
   Blocks,
   LogOut,
   ChevronRight,
   Box,
 } from 'lucide-react'
+import { Settings } from './Settings'
+import { Sales } from './Sales'
 import logo from './waypay.svg'
 import {
   connected,
@@ -25,14 +30,12 @@ import { Workspace, type Action } from './model'
 import { Page, Slots, Wait } from './Parts'
 import { Employees, Plugins } from './Views'
 import { Dialog } from './Dialog'
-import { Clients } from './Clients'
+import { Clients, RecentClients } from './Clients'
 function Brand() {
   return (
     <a className="brand" href="#overview">
       <img src={logo} alt="" />
-      <span>
-        WayPay<small>DEDICATED</small>
-      </span>
+      <span>WayPay</span>
     </a>
   )
 }
@@ -49,7 +52,7 @@ function Login({ error }: { error?: string }) {
           </button>
         ) : (
           <>
-            <p>Откройте сервер в кабинете WayPay Platform.</p>
+            <p>Для входа откройте сервер в кабинете WayPay Platform.</p>
             {platform && (
               <a href={platform + '/account?instance=' + instance}>
                 Перейти в кабинет <ArrowRight />
@@ -62,7 +65,7 @@ function Login({ error }: { error?: string }) {
               }}
             >
               <label>
-                Токен инстанса
+                Токен доступа
                 <input
                   required
                   autoComplete="off"
@@ -109,6 +112,7 @@ function Shell({ user }: { user: User }) {
     const change = () => {
       setHash(location.hash.slice(1))
       open(undefined)
+      window.scrollTo(0, 0)
     }
     window.addEventListener('hashchange', change)
     return () => window.removeEventListener('hashchange', change)
@@ -120,13 +124,33 @@ function Shell({ user }: { user: User }) {
   }
   const pages = plugins.list.filter((p) => p.views.page)
   const sections = [
+    ...(can('sales.read')
+      ? [
+          {
+            id: 'sales',
+            title: 'Рассрочки',
+            icon: ShoppingBag,
+            detail: 'Товары и графики платежей',
+          },
+        ]
+      : []),
     ...(can('people.read')
       ? [
           {
             id: 'clients',
             title: 'Клиенты',
-            icon: BriefcaseBusiness,
-            detail: 'Клиентская база и статусы',
+            icon: ContactRound,
+            detail: 'Контакты и документы',
+          },
+        ]
+      : []),
+    ...(can('employees.read')
+      ? [
+          {
+            id: 'employees',
+            title: 'Сотрудники',
+            icon: UsersRound,
+            detail: 'Роли и доступ',
           },
         ]
       : []),
@@ -134,18 +158,14 @@ function Shell({ user }: { user: User }) {
       id: 'plugins',
       title: 'Расширения',
       icon: Blocks,
-      detail: 'Управление модулями и их настройками',
+      detail: 'Настройка модулей',
     },
-    ...(can('employees.read')
-      ? [
-          {
-            id: 'employees',
-            title: 'Сотрудники',
-            icon: UsersRound,
-            detail: 'Профили, роли и доступ к системе',
-          },
-        ]
-      : []),
+    ...(can('sales.read') && can('sales.settings') ? [{
+      id: 'settings',
+      title: 'Настройки',
+      icon: Settings2,
+      detail: 'Общие настройки и нумерация договоров',
+    }] : []),
     ...pages.map((p) => ({
       id: 'module/' + p.plugin.id,
       title: p.plugin.ui.title,
@@ -154,13 +174,14 @@ function Shell({ user }: { user: User }) {
     })),
   ]
   const nav = [
-    { id: 'overview', title: 'Обзор', icon: LayoutGrid },
+    { id: 'overview', title: 'Главная', icon: LayoutGrid },
     ...sections,
   ]
   const current =
     nav.find(
       (x) =>
-        x.id === hash || (x.id === 'clients' && hash.startsWith(x.id + '/')),
+        x.id === hash ||
+        (['clients', 'sales'].includes(x.id) && hash.startsWith(x.id + '/')),
     ) || nav[0]!
   const extension = pages.find((p) => 'module/' + p.plugin.id === current.id)
   const local = instance === 'waypay-demo'
@@ -179,7 +200,7 @@ function Shell({ user }: { user: User }) {
       <header>
         <div className="bar">
           <Brand />
-          <nav>
+          <nav aria-label="Основные разделы">
             {nav.map(({ id, title, icon: Icon }) => (
               <a
                 key={id}
@@ -187,7 +208,7 @@ function Shell({ user }: { user: User }) {
                 aria-current={current.id === id ? 'page' : undefined}
               >
                 <Icon />
-                {title}
+                <span>{title}</span>
               </a>
             ))}
           </nav>
@@ -203,37 +224,18 @@ function Shell({ user }: { user: User }) {
         {current.id === 'overview' && (
           <Page route="overview" data={{ instance, version }}>
             <div className="hero">
-              <div>
-                <div className="eyebrow">
-                  <span />
-                  {local ? 'Локальный сервер' : instance}
-                </div>
-                <h1>Рабочее пространство</h1>
-                <p>WayPay Dedicated · {local ? 'Локальная сборка' : version}</p>
-              </div>
-              <svg viewBox="0 0 360 200" aria-hidden="true">
-                {Array.from({ length: 15 }, (_, i) => (
-                  <rect
-                    key={i}
-                    x="112"
-                    y="24"
-                    width="146"
-                    height="146"
-                    rx="26"
-                    transform={
-                      'translate(' +
-                      (i * 5 - 30) +
-                      ' ' +
-                      (i * 2 - 14) +
-                      ') rotate(' +
-                      (i * 3 + 13) +
-                      ' 185 97)'
-                    }
-                  />
-                ))}
-              </svg>
+              <h1>Рабочее пространство</h1>
+              <p>
+                <CalendarDays />
+                <time>
+                  {new Date().toLocaleDateString('ru-RU', {
+                    weekday: 'long',
+                    day: 'numeric',
+                    month: 'long',
+                  })}
+                </time>
+              </p>
             </div>
-            <h2>Разделы</h2>
             <div className="grid">
               {sections.map(({ id, title, icon: Icon, detail }) => (
                 <a className="card section" href={'#' + id} key={id}>
@@ -248,12 +250,19 @@ function Shell({ user }: { user: User }) {
                 </a>
               ))}
             </div>
+            {can('people.read') && <RecentClients />}
             <Slots slot="overview" list={plugins.list} />
+            <footer>
+              WayPay Dedicated ·{' '}
+              {local
+                ? 'Локальный сервер'
+                : [instance, version].filter(Boolean).join(' · ')}
+            </footer>
           </Page>
         )}
-        {current.id === 'clients' && (
-          <Clients id={hash.split('/')[1] || ''} key={hash} />
-        )}
+        {current.id === 'settings' && <Settings />}
+        {current.id === 'sales' && <Sales path={hash.slice(6)} />}
+        {current.id === 'clients' && <Clients id={hash.split('/')[1] || ''} />}
         {current.id === 'employees' && <Employees />}
         {current.id === 'plugins' && <Plugins error={plugins.error} />}
         {extension && <Slots list={[extension]} slot="page" />}

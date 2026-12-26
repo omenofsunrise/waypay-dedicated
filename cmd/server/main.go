@@ -242,6 +242,9 @@ func (app application) prepare(ctx context.Context, packages []extensions.Packag
 	if err := mig.ApplyWithAccess(ctx, access); err != nil {
 		return nil, err
 	}
+	if err := k.SyncAccess(ctx); err != nil {
+		return nil, err
+	}
 	return k, nil
 }
 

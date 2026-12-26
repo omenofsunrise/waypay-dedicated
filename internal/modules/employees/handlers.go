@@ -28,6 +28,7 @@ type employee struct {
 }
 
 type role struct {
+	Source      string   `json:"source,omitempty"`
 	Name        string   `json:"name"`
 	Permissions []string `json:"permissions"`
 }
@@ -73,16 +74,25 @@ func (m *Module) list(w http.ResponseWriter, r *http.Request) {
 	list(w, r, m.db, `SELECT e.id,e.platform_user_id,e.full_name,e.department,e.position,e.active,
  ARRAY(SELECT role_name FROM employee_roles WHERE employee_id=e.id ORDER BY role_name)
  FROM employees e ORDER BY full_name,id`, func(rows *sql.Rows, e *employee) error {
-		return rows.Scan(&e.ID, &e.User, &e.Name, &e.Department, &e.Position, &e.Active, pq.Array(&e.Roles))
+		err := rows.Scan(&e.ID, &e.User, &e.Name, &e.Department, &e.Position, &e.Active, pq.Array(&e.Roles))
+		if err != nil {
+			return err
+		}
+		attrs := sdk.Attributes{Resource: map[string]string{"membership_id": e.ID, "department": e.Department}}
+		self := sdk.Policy{Conditions: []sdk.Condition{{Attribute: "subject.membership_id", Op: "eq", Other: "resource.membership_id"}}}
+		if !m.authorize(r.Context(), self, attrs) && !m.authorize(r.Context(), sdk.Policy{Rules: []string{manage}}, attrs) {
+			e.User = nil
+		}
+		return nil
 	})
 }
 
 func (m *Module) roles(w http.ResponseWriter, r *http.Request) {
-	list(w, r, m.db, `SELECT name,ARRAY(SELECT permission FROM role_permissions WHERE role_name=name ORDER BY permission) FROM local_roles ORDER BY name`, func(rows *sql.Rows, item *role) error {
-		if err := rows.Scan(&item.Name, pq.Array(&item.Permissions)); err != nil {
+	list(w, r, m.db, `SELECT name,source,ARRAY(SELECT rule_code FROM role_rules JOIN rules ON code=rule_code AND active WHERE role_name=name ORDER BY rule_code) FROM roles WHERE active ORDER BY name`, func(rows *sql.Rows, item *role) error {
+		if err := rows.Scan(&item.Name, &item.Source, pq.Array(&item.Permissions)); err != nil {
 			return err
 		}
-		if item.Name == rbac.InstanceAdmin {
+		if item.Name == "owner" || item.Name == rbac.InstanceAdmin {
 			for _, p := range m.permissions() {
 				item.Permissions = append(item.Permissions, p.Key)
 			}
@@ -112,7 +122,7 @@ func (m *Module) saveRole(w http.ResponseWriter, r *http.Request) {
 		}
 		body.Name = r.PathValue("name")
 	}
-	if !validName(body.Name) || strings.EqualFold(body.Name, rbac.InstanceAdmin) || body.Permissions == nil {
+	if body.Source != "" || !validName(body.Name) || slices.Contains([]string{"owner", "admin", "worker"}, strings.ToLower(body.Name)) || body.Permissions == nil {
 		httpapi.WriteError(w, 400, "invalid_role")
 		return
 	}
@@ -136,20 +146,20 @@ func (m *Module) saveRole(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 	status := 201
 	if r.Method == "POST" {
-		_, err = tx.ExecContext(ctx, "INSERT INTO local_roles(name) VALUES($1)", body.Name)
+		_, err = tx.ExecContext(ctx, "INSERT INTO roles(name) VALUES($1)", body.Name)
 	} else {
 		status = 200
 		var found string
-		err = tx.QueryRowContext(ctx, "SELECT name FROM local_roles WHERE name=$1 FOR UPDATE", body.Name).Scan(&found)
+		err = tx.QueryRowContext(ctx, "SELECT name FROM roles WHERE name=$1 AND source='local' FOR UPDATE", body.Name).Scan(&found)
 		if err == nil {
-			_, err = tx.ExecContext(ctx, "DELETE FROM role_permissions WHERE role_name=$1", body.Name)
+			_, err = tx.ExecContext(ctx, "DELETE FROM role_rules WHERE role_name=$1", body.Name)
 		}
 	}
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO role_permissions(role_name,permission) SELECT $1,unnest($2::text[])`, body.Name, pq.Array(body.Permissions)); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO role_rules(role_name,rule_code) SELECT $1,unnest($2::text[])`, body.Name, pq.Array(body.Permissions)); err != nil {
 		fail(w, err)
 		return
 	}
@@ -161,7 +171,7 @@ func (m *Module) saveRole(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *Module) deleteRole(w http.ResponseWriter, r *http.Request) {
-	result, err := m.db.ExecContext(r.Context(), "DELETE FROM local_roles WHERE name=$1 AND name<>'admin'", r.PathValue("name"))
+	result, err := m.db.ExecContext(r.Context(), "DELETE FROM roles WHERE name=$1 AND source='local'", r.PathValue("name"))
 	if err != nil {
 		fail(w, err)
 		return
@@ -184,54 +194,20 @@ func lockEmployee(ctx context.Context, tx *sql.Tx, id string) (bool, error) {
 }
 
 func (m *Module) save(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPut {
+		w.WriteHeader(405)
+		return
+	}
 	var in struct {
-		Email      string   `json:"email"`
 		ID         string   `json:"membership_id"`
 		Name       string   `json:"full_name"`
 		Department string   `json:"department"`
 		Position   string   `json:"position"`
 		Roles      []string `json:"roles"`
 	}
-	if httpapi.DecodeJSON(w, r, &in) != nil || strings.TrimSpace(in.Name) == "" || in.Roles == nil {
+	id := r.PathValue("id")
+	if httpapi.DecodeJSON(w, r, &in) != nil || strings.TrimSpace(in.Name) == "" || in.Roles == nil || (in.ID != "" && in.ID != id) {
 		httpapi.WriteError(w, 400, "invalid_employee")
-		return
-	}
-	if r.Method == "PUT" {
-		if in.ID != "" && in.ID != r.PathValue("id") {
-			httpapi.WriteError(w, 400, "membership_mismatch")
-			return
-		}
-		in.ID = r.PathValue("id")
-	}
-	var issued invitation
-	if in.Email != "" {
-		if r.Method != "POST" || in.ID != "" || m.inviteURL == "" {
-			httpapi.WriteError(w, 400, "invalid_invitation_request")
-			return
-		}
-		if !actor(r).Owner {
-			httpapi.WriteError(w, 403, "owner_required")
-			return
-		}
-		var count int
-		if err := m.db.QueryRowContext(r.Context(), `SELECT count(*) FROM local_roles WHERE name=ANY($1::text[])`, pq.Array(in.Roles)).Scan(&count); err != nil {
-			fail(w, err)
-			return
-		}
-		if count != len(in.Roles) {
-			httpapi.WriteError(w, 400, "invalid_roles")
-			return
-		}
-		var code int
-		issued, code = m.invite(r.Context(), in.Email, r.Header.Get("Authorization"))
-		if code != 201 {
-			httpapi.WriteError(w, code, "invitation_failed")
-			return
-		}
-		in.ID = issued.ID
-	}
-	if in.ID == "" {
-		httpapi.WriteError(w, 400, "missing_membership")
 		return
 	}
 	ctx := r.Context()
@@ -241,34 +217,37 @@ func (m *Module) save(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	update := r.Method == "PUT"
-	admin := false
-	if update {
-		admin, err = lockEmployee(ctx, tx, in.ID)
-		if err != nil {
-			fail(w, err)
-			return
-		}
-	}
-	if (admin || slices.Contains(in.Roles, rbac.InstanceAdmin)) && !actor(r).Owner {
-		httpapi.WriteError(w, 403, "owner_required")
-		return
-	}
-	query := `INSERT INTO employees(id,full_name,department,position) VALUES($1,$2,$3,$4)`
-	if update {
-		query = `UPDATE employees SET full_name=$2,department=$3,position=$4 WHERE id=$1`
-	}
-	if _, err = tx.ExecContext(ctx, query, in.ID, in.Name, in.Department, in.Position); err != nil {
+	admin, err := lockEmployee(ctx, tx, id)
+	if err != nil {
 		fail(w, err)
 		return
 	}
-	if update {
-		if _, err = tx.ExecContext(ctx, "DELETE FROM employee_roles WHERE employee_id=$1", in.ID); err != nil {
-			fail(w, err)
-			return
-		}
+	if slices.Contains(in.Roles, "owner") {
+		httpapi.WriteError(w, 403, "owner_from_platform")
+		return
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO employee_roles(employee_id,role_name) SELECT $1,unnest($2::text[])`, in.ID, pq.Array(in.Roles)); err != nil {
+	if (admin || slices.Contains(in.Roles, rbac.InstanceAdmin)) && !m.authorize.CanWrite(ctx, sdk.Fields{"roles": {Roles: []string{"owner"}}}, sdk.Attributes{}, "roles") {
+		httpapi.WriteError(w, 403, "owner_required")
+		return
+	}
+	var count int
+	if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM roles WHERE active AND name=ANY($1::text[])", pq.Array(in.Roles)).Scan(&count); err != nil {
+		fail(w, err)
+		return
+	}
+	if count != len(in.Roles) {
+		httpapi.WriteError(w, 400, "invalid_roles")
+		return
+	}
+	if _, err = tx.ExecContext(ctx, "UPDATE employees SET full_name=$2,department=$3,position=$4 WHERE id=$1", id, in.Name, in.Department, in.Position); err != nil {
+		fail(w, err)
+		return
+	}
+	if _, err = tx.ExecContext(ctx, "DELETE FROM employee_roles WHERE employee_id=$1", id); err != nil {
+		fail(w, err)
+		return
+	}
+	if _, err = tx.ExecContext(ctx, "INSERT INTO employee_roles(employee_id,role_name) SELECT $1,unnest($2::text[])", id, pq.Array(in.Roles)); err != nil {
 		fail(w, err)
 		return
 	}
@@ -276,16 +255,7 @@ func (m *Module) save(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	if update {
-		w.WriteHeader(204)
-		return
-	}
-	if issued.Token != "" {
-		w.Header().Set("Cache-Control", "no-store")
-		httpapi.WriteJSON(w, 201, issued)
-		return
-	}
-	httpapi.WriteJSON(w, 201, map[string]string{"membership_id": in.ID})
+	w.WriteHeader(204)
 }
 
 func (m *Module) status(w http.ResponseWriter, r *http.Request) {

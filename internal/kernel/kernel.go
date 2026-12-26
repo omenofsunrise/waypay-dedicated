@@ -22,6 +22,7 @@ type Kernel struct {
 	hooks         map[string][]sdk.Hook
 	permissions   map[string]sdk.Permission
 	modules       map[string]bool
+	extensions    []sdk.Manifest
 	db            *sql.DB
 	migrator      *migrator.Migrator
 	auth          *auth.Verifier
@@ -46,7 +47,7 @@ func New(
 		auth:       authVerifier,
 		permissions: map[string]sdk.Permission{
 			rbac.ManageExtensions: {
-				Key: rbac.ManageExtensions, Description: "Manage extensions for this instance",
+				Key: rbac.ManageExtensions, Description: "Управление расширениями",
 			},
 		},
 	}

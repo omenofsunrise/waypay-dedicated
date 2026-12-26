@@ -17,6 +17,29 @@ CREATE TABLE employee_rules(
  PRIMARY KEY(employee_id,permission_code)
 );`
 
+const unifyPermissions = `
+ALTER TABLE local_roles RENAME TO access_roles;
+CREATE TABLE permissions(
+ id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ role_name text REFERENCES access_roles(name) ON DELETE CASCADE,
+ employee_id uuid REFERENCES employees(id),
+ permission text NOT NULL CHECK(permission NOT IN ('employees.manage','extensions.manage')),
+ effect text NOT NULL DEFAULT 'allow' CHECK(effect IN ('allow','deny')),
+ added_by text,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ CHECK(num_nonnulls(role_name,employee_id)=1),
+ CHECK(role_name IS NULL OR effect='allow'),
+ CHECK(employee_id IS NULL OR added_by IS NOT NULL),
+ UNIQUE(role_name,permission),
+ UNIQUE(employee_id,permission)
+);
+INSERT INTO permissions(role_name,permission) SELECT role_name,permission FROM role_permissions;
+INSERT INTO permissions(employee_id,permission,effect,added_by,created_at)
+ SELECT employee_id,permission_code,effect,added_by,created_at FROM employee_rules;
+DROP TABLE employee_rules, role_permissions;
+COMMENT ON TABLE permissions IS 'Права роли или персональные решения сотрудника. Персональный запрет имеет приоритет.';
+`
+
 func (m *Module) rule(w http.ResponseWriter, r *http.Request) {
 	u := actor(r)
 	if !u.Owner {
@@ -41,10 +64,10 @@ func (m *Module) rule(w http.ResponseWriter, r *http.Request) {
 	}
 	var err error
 	if input.Effect == "inherit" {
-		_, err = m.db.ExecContext(r.Context(), "DELETE FROM employee_rules WHERE employee_id=$1 AND permission_code=$2", r.PathValue("id"), input.Permission)
+		_, err = m.db.ExecContext(r.Context(), "DELETE FROM employee_rules WHERE employee_id=$1 AND rule_code=$2", r.PathValue("id"), input.Permission)
 	} else {
-		_, err = m.db.ExecContext(r.Context(), `INSERT INTO employee_rules(employee_id,permission_code,effect,added_by) VALUES($1,$2,$3,$4)
- ON CONFLICT(employee_id,permission_code) DO UPDATE SET effect=excluded.effect,added_by=excluded.added_by,created_at=now()`, r.PathValue("id"), input.Permission, input.Effect, u.ID)
+		_, err = m.db.ExecContext(r.Context(), `INSERT INTO employee_rules(employee_id,rule_code,effect,added_by) VALUES($1,$2,$3,$4)
+ ON CONFLICT(employee_id,rule_code) DO UPDATE SET effect=excluded.effect,added_by=excluded.added_by,created_at=now()`, r.PathValue("id"), input.Permission, input.Effect, u.ID)
 	}
 	if err != nil {
 		fail(w, err)

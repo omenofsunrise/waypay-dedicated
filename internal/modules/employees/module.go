@@ -2,6 +2,7 @@ package employees
 
 import (
 	"database/sql"
+	_ "embed"
 	"net/http"
 	"slices"
 
@@ -9,6 +10,9 @@ import (
 	"waypay_dedicated/internal/rbac"
 	"waypay_dedicated/sdk"
 )
+
+//go:embed access.sql
+var accessSchema string
 
 const (
 	read   = "employees.read"
@@ -18,6 +22,7 @@ const (
 type Module struct {
 	db          *sql.DB
 	inviteURL   string
+	authorize   sdk.Authorize
 	permissions func() []sdk.Permission
 }
 
@@ -37,17 +42,21 @@ func (m *Module) Manifest() sdk.Manifest {
 }
 
 func (m *Module) Register(c *sdk.Context) error {
+	m.authorize = c.Authorize
 	m.db, m.permissions = c.DB, c.Permissions
-	if err := c.Migrations.Register(sdk.Migration{Version: 1, Name: "employee_access", UpSQL: schema}, sdk.Migration{Version: 2, Name: "employee_rules", UpSQL: rules}); err != nil {
+	if err := c.Migrations.Register(sdk.Migration{Version: 1, Name: "employee_access", UpSQL: schema}, sdk.Migration{Version: 2, Name: "employee_rules", UpSQL: rules}, sdk.Migration{Version: 3, Name: "unify_permissions", UpSQL: unifyPermissions}, sdk.Migration{Version: 4, Name: "roles_and_rules", UpSQL: accessSchema}); err != nil {
 		return err
 	}
 	for _, route := range []sdk.Route{
 		{Method: "GET", Path: "/employees/me", Handler: m.me},
 		{Method: "GET", Path: "/employees", RequiredPerm: read, Handler: m.list},
-		{Method: "POST", Path: "/employees", RequiredPerm: manage, Handler: m.save},
+		{Method: "POST", Path: "/employees", Handler: func(w http.ResponseWriter, r *http.Request) {
+			httpapi.WriteError(w, 405, "Создание сотрудников временно отключено")
+		}},
 		{Method: "PUT", Path: "/employees/{id}", RequiredPerm: manage, Handler: m.save},
 		{Method: "PATCH", Path: "/employees/{id}/status", RequiredPerm: manage, Handler: m.status},
-		{Method: "PUT", Path: "/employees/{id}/rule", RequiredPerm: manage, Handler: m.rule},
+		{Method: "PUT", Path: "/employees/{id}/rule", Policy: &sdk.Policy{Roles: []string{"owner"}}, RequiredPerm: manage, Handler: m.rule},
+		{Method: "GET", Path: "/rules", RequiredPerm: manage, Handler: m.catalog},
 		{Method: "GET", Path: "/permissions", RequiredPerm: manage, Handler: m.catalog},
 		{Method: "GET", Path: "/roles", RequiredPerm: manage, Handler: m.roles},
 		{Method: "POST", Path: "/roles", RequiredPerm: manage, Handler: m.saveRole},
@@ -68,7 +77,7 @@ func actor(r *http.Request) rbac.User {
 
 func (m *Module) me(w http.ResponseWriter, r *http.Request) {
 	u := actor(r)
-	if u.Local && slices.Contains(u.Roles, rbac.InstanceAdmin) {
+	if u.Owner || u.Local && slices.Contains(u.Roles, rbac.InstanceAdmin) {
 		u.Permissions = nil
 		for _, p := range m.permissions() {
 			if !slices.Contains(u.Denied, p.Key) {

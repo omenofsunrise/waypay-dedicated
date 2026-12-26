@@ -47,6 +47,18 @@ func TestPeoplePostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Exec("DROP SCHEMA people CASCADE")
+	if _, err = db.ExecContext(ctx, `SET search_path=people,public;
+INSERT INTO employees VALUES ('00000000-0000-4000-8000-000000000001');
+INSERT INTO persons(last_name,first_name,middle_name,registration_address,actual_address) VALUES ('Test','Name','','','');
+INSERT INTO staff SELECT p.id,e.id FROM persons p CROSS JOIN employees e;
+INSERT INTO roles SELECT id,'investor' FROM persons;
+`+strings.ReplaceAll(links, "public.employees", "people.employees")); err != nil {
+		t.Fatal(err)
+	}
+	var linked bool
+	if err = db.QueryRowContext(ctx, `SELECT employee_id='00000000-0000-4000-8000-000000000001' AND roles=ARRAY['investor'] FROM people.cards`).Scan(&linked); err != nil || !linked {
+		t.Fatal("missing migrated employee or role", err)
+	}
 	m := module{db}
 	call := func(h http.HandlerFunc, method, path, id, body, typ string, code int) string {
 		r := httptest.NewRequest(method, path, strings.NewReader(body)).WithContext(context.WithValue(ctx, rbac.UserKey, rbac.User{ID: "test"}))
@@ -102,4 +114,17 @@ func TestPeoplePostgres(t *testing.T) {
 		t.Fatal("wrong download")
 	}
 	call(m.archive, "PATCH", "/documents", doc.ID, `{"archived":true}`, "application/json", 200)
+}
+
+func TestClientNames(t *testing.T) {
+	c := card{First: "Муса-Али", Last: "О’Коннор", Middle: "Саид оглы"}
+	if msg := c.validate(); msg != "" {
+		t.Fatal(msg)
+	}
+	for _, bad := range []string{"Али2", "-", "Али-", "Али@Муса"} {
+		c.Middle = bad
+		if c.validate() == "" {
+			t.Errorf("accepted %q", bad)
+		}
+	}
 }

@@ -35,6 +35,7 @@ type Role struct {
 
 type Context struct {
 	DB         *sql.DB
+	Authorize  Authorize
 	Log        func(msg string, args ...any)
 	Migrations MigrationRunner
 
@@ -55,6 +56,7 @@ type Route struct {
 	Method       string
 	Path         string
 	RequiredPerm string
+	Policy       *Policy
 	Handler      http.HandlerFunc
 }
 

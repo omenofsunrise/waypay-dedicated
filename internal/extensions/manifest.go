@@ -48,6 +48,7 @@ type Migration struct {
 }
 
 type HookDeclaration struct {
+	Policy  *sdk.Policy         `json:"policy,omitempty"`
 	Point   string              `json:"point"`
 	Name    string              `json:"name"`
 	Order   int                 `json:"order"`
@@ -66,6 +67,8 @@ type WorkerDeclaration struct {
 }
 
 type UI struct {
+	Fields     sdk.Fields        `json:"fields,omitempty"`
+	Policy     *sdk.Policy       `json:"policy,omitempty"`
 	API        int               `json:"api"`
 	Title      string            `json:"title"`
 	Permission string            `json:"permission"`
@@ -84,6 +87,8 @@ func (m Manifest) uiFiles() []string {
 }
 
 type Manifest struct {
+	Roles         []string                  `json:"roles,omitempty"`
+	Rules         []sdk.Permission          `json:"rules,omitempty"`
 	UI            *UI                       `json:"ui,omitempty"`
 	Format        int                       `json:"format"`
 	ID            string                    `json:"id"`
@@ -160,6 +165,9 @@ func (m Manifest) validate() error {
 				return fmt.Errorf("extension %s: %w", id, err)
 			}
 		}
+	}
+	if err := m.validateAccess(); err != nil {
+		return err
 	}
 	permissions := make(map[string]bool)
 	for _, permission := range m.Permissions {
@@ -242,6 +250,50 @@ func (m Manifest) validate() error {
 		}
 		versions[migration.Version] = true
 		paths[migration.Path] = true
+	}
+	return nil
+}
+
+func (m Manifest) validateAccess() error {
+	seen := map[string]bool{}
+	check := func(code string) bool {
+		if !identifier.MatchString(code) || !strings.HasPrefix(code, m.ID+".") || seen[code] || len(code) > 160 {
+			return false
+		}
+		seen[code] = true
+		return true
+	}
+	for _, role := range m.Roles {
+		if !check(role) {
+			return fmt.Errorf("invalid extension role %q", role)
+		}
+	}
+	for _, rule := range m.Rules {
+		if !check(rule.Key) || strings.TrimSpace(rule.Description) == "" {
+			return fmt.Errorf("invalid extension rule %q", rule.Key)
+		}
+	}
+	if m.UI != nil {
+		for key, policy := range m.UI.Fields {
+			if _, ok := m.UI.Settings[key]; !ok {
+				return fmt.Errorf("unknown UI field %q", key)
+			}
+			if err := policy.Validate(); err != nil {
+				return err
+			}
+		}
+	}
+	if m.UI != nil && m.UI.Policy != nil {
+		if err := m.UI.Policy.Validate(); err != nil {
+			return err
+		}
+	}
+	for _, h := range m.Hooks {
+		if h.Policy != nil {
+			if err := h.Policy.Validate(); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

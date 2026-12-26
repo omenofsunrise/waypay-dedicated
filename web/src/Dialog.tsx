@@ -4,7 +4,7 @@ import { api, message, field, useData } from './api'
 const titles = {
   staff: 'Доступ сотрудника',
   plugin: 'Расширение',
-  role: 'Рабочая роль',
+  role: 'Новая роль',
 }
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 function Input({
@@ -32,43 +32,25 @@ function Input({
     </label>
   )
 }
-function StaffForm({ role }: { role: boolean }) {
-  const roles = useData<List<{ name: string }>>(role ? null : '/roles')
-  const permissions = useData<List<{ key: string; description: string }>>(
-    role ? '/permissions' : null,
-  )
-  if (role)
-    return (
-      <>
-        <Input name="name" title="Название роли" />
-        {permissions.data?.items
-          .filter(
-            (x) => !['extensions.manage', 'employees.manage'].includes(x.key),
-          )
-          .map((x) => (
-            <label key={x.key} className="check">
-              <input type="checkbox" name="permissions" value={x.key} />
-              {x.description}
-            </label>
-          ))}
-      </>
-    )
+function RoleForm() {
+  const permissions =
+    useData<List<{ key: string; description: string }>>('/rules')
   return (
     <>
-      <Input name="full_name" title="ФИО" />
-      <Input name="membership_id" title="ID участия в Platform (UUID)" />
-      <Input name="position" title="Должность" />
-      <Input name="department" title="Отдел" optional />
-      {roles.data?.items.map((x) => (
-        <label className="check" key={x.name}>
-          <input type="checkbox" name="roles" value={x.name} />
-          {x.name}
-        </label>
-      ))}
+      <Input name="name" title="Название роли" />
+      {permissions.data?.items
+        .filter(
+          (x) => !['extensions.manage', 'employees.manage'].includes(x.key),
+        )
+        .map((x) => (
+          <label key={x.key} className="check">
+            <input type="checkbox" name="permissions" value={x.key} />
+            {x.description}
+          </label>
+        ))}
     </>
   )
 }
-
 export function Dialog({
   action: a,
   close,
@@ -87,6 +69,7 @@ export function Dialog({
     return () => el.close()
   }, [])
   const p = a.plugin?.plugin
+  const accessAction = a.employee?.active ? 'Заблокировать' : 'Восстановить'
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     if (busy) return
@@ -108,10 +91,7 @@ export function Dialog({
             url = '/employees/' + a.employee.membership_id + '/status'
             method = 'PATCH'
             body = { active: !a.employee.active }
-          } else {
-            url = '/employees'
-            body = { ...body, roles: d.getAll('roles') }
-          }
+          } else throw Error('Выберите сотрудника')
           break
         case 'plugin':
           url = '/workspace/plugins/' + p!.id
@@ -139,6 +119,7 @@ export function Dialog({
   }
   return (
     <dialog
+      aria-labelledby="dialog-title"
       ref={ref}
       onCancel={(e) => {
         e.preventDefault()
@@ -147,7 +128,9 @@ export function Dialog({
     >
       <form onSubmit={submit}>
         <div className="line">
-          <h2>{a.employee ? 'Изменить доступ' : titles[a.kind]}</h2>
+          <h2 id="dialog-title">
+            {a.employee ? 'Изменить доступ' : titles[a.kind]}
+          </h2>
           <button
             type="button"
             onClick={close}
@@ -159,13 +142,10 @@ export function Dialog({
         </div>
         {a.employee ? (
           <p>
-            {a.employee.active ? 'Заблокировать' : 'Восстановить'} доступ
-            сотрудника {a.employee.full_name}?
+            {accessAction} доступ сотрудника {a.employee.full_name}?
           </p>
         ) : (
-          (a.kind === 'role' || a.kind === 'staff') && (
-            <StaffForm role={a.kind === 'role'} />
-          )
+          a.kind === 'role' && <RoleForm />
         )}
         {p && (
           <>
@@ -176,7 +156,7 @@ export function Dialog({
                 name="enabled"
                 defaultChecked={p.enabled}
               />
-              Включить расширение для инстанса
+              Включить расширение
             </label>
             {Object.entries(p.ui.settings || {}).map(([k, v]) => (
               <Input
@@ -187,7 +167,7 @@ export function Dialog({
                 value={p.settings[k]}
               />
             ))}
-            <small>Настройки действуют для всего инстанса.</small>
+            <small>Настройки действуют для всех сотрудников.</small>
           </>
         )}
         {error && <p role="alert">{error}</p>}
@@ -195,8 +175,11 @@ export function Dialog({
           <button type="button" onClick={close} disabled={busy}>
             Отмена
           </button>
-          <button className="primary" disabled={busy}>
-            {busy ? 'Сохранение…' : 'Сохранить'}
+          <button
+            className={a.employee?.active ? 'danger' : 'primary'}
+            disabled={busy}
+          >
+            {busy ? 'Сохранение…' : a.employee ? accessAction : 'Сохранить'}
           </button>
         </div>
       </form>

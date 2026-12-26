@@ -9,6 +9,7 @@ import (
 type Command struct {
 	Name         string
 	RequiredPerm string
+	Policy       *Policy
 	Handler      http.HandlerFunc
 }
 
@@ -34,6 +35,8 @@ func (policy HookErrorPolicy) Valid() bool {
 // Operation keeps the authenticated principal, target and retry key outside the
 // mutable request body. Only a replacement receives the complete envelope.
 type Operation struct {
+	Policy     *Policy         `json:"-"`
+	Attributes Attributes      `json:"-"`
 	Body       json.RawMessage `json:"body"`
 	Target     string          `json:"target,omitempty"`
 	Actor      string          `json:"actor"`

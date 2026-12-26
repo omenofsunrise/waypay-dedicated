@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 
 	"waypay_dedicated/internal/auth"
+	"waypay_dedicated/internal/extensions"
 	"waypay_dedicated/internal/kernel"
 	"waypay_dedicated/internal/migrator"
 	"waypay_dedicated/internal/modules/workspace"
@@ -46,10 +47,21 @@ func TestEmployeeAccess(t *testing.T) {
 	cfg.RuntimeParams["search_path"] = namespace
 	db := stdlib.OpenDB(*cfg)
 	defer db.Close()
-	if _, err := db.ExecContext(ctx, schema+rules); err != nil {
+	if _, err := db.ExecContext(ctx, schema+rules+`
+ INSERT INTO employees(id,full_name) VALUES ('00000000-0000-4000-8000-000000000001','Test');
+ INSERT INTO local_roles VALUES ('legacy');
+ INSERT INTO role_permissions VALUES ('legacy','employees.read');
+ INSERT INTO employee_rules(employee_id,permission_code,effect,added_by)
+ SELECT id,'employees.read','deny','owner' FROM employees;
+ `+unifyPermissions+accessSchema); err != nil {
 		t.Fatal(err)
 	}
 
+	var migrated bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM role_rules WHERE role_name='legacy' AND rule_code='employees.read') AND
+ EXISTS(SELECT FROM employee_rules WHERE effect='deny' AND added_by='owner' AND rule_code='employees.read')`).Scan(&migrated); err != nil || !migrated {
+		t.Fatal("missing migrated permissions", err)
+	}
 	const ownerID = "ffffffff-0000-4000-8000-000000000001"
 	const employeeID = "ffffffff-0000-4000-8000-000000000002"
 	const membership = "ffffffff-0000-4000-8000-000000000003"
@@ -66,8 +78,20 @@ func TestEmployeeAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	k := kernel.New(rbac.NewEngine(), migrator.New(db), db, t.Logf, v)
-	if err := k.LoadAll([]sdk.Module{workspace.New(nil), New("", "")}); err != nil {
+	packages := []extensions.Package{{Manifest: extensions.Manifest{ID: "sales", Roles: []string{"sales.agent"}, Rules: []sdk.Permission{{Key: "sales.read", Description: "Рассрочки"}}}}}
+	plugins, _, _, err := extensions.PrepareIntegrations(packages, nil)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if err := k.LoadAll(append([]sdk.Module{workspace.New(nil), New("", "")}, plugins...)); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.SyncAccess(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var active bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM roles WHERE active AND name='sales.agent' AND source='plugin:sales') AND EXISTS(SELECT FROM rules WHERE active AND code='sales.read' AND source='plugin:sales')`).Scan(&active); err != nil || !active {
+		t.Fatal("missing plugin declarations", err)
 	}
 	sign := func(user, member, audience string) string {
 		token, err := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
@@ -92,12 +116,21 @@ func TestEmployeeAccess(t *testing.T) {
 			t.Fatalf("%s %s: %d want %d %s", method, path, w.Code, want, w.Body)
 		}
 	}
+	call("GET", "/roles", owner, "", 200)
+	call("GET", "/rules", owner, "", 200)
+	call("POST", "/roles", owner, `{"name":"worker","permissions":[]}`, 400)
+	call("DELETE", "/roles/sales.agent", owner, "", 404)
 	call("GET", "/roles", sign(ownerID, ownerID, "other"), "", 401)
 	call("GET", "/employees/me", employee, "", 403)
 	call("POST", "/roles", owner, `{"name":"bad","permissions":["extensions.manage"]}`, 400)
 	call("POST", "/roles", owner, `{"name":"bad","permissions":["employees.manage"]}`, 400)
 	call("POST", "/roles", owner, `{"name":"viewer","permissions":["employees.read"]}`, 201)
-	call("POST", "/employees", owner, `{"membership_id":"`+membership+`","full_name":"Test","roles":["viewer"]}`, 201)
+	call("POST", "/employees", owner, `{"membership_id":"`+membership+`","full_name":"Test","roles":["viewer"]}`, 405)
+	if _, err := db.ExecContext(ctx, "INSERT INTO employees(id,full_name) VALUES($1,'Test')", membership); err != nil {
+		t.Fatal(err)
+	}
+	call("PUT", "/employees/"+membership, owner, `{"full_name":"Test","roles":["viewer"]}`, 204)
+	call("PUT", "/employees/"+membership, owner, `{"full_name":"Test","roles":["owner"]}`, 403)
 	call("GET", "/employees", employee, "", 200)
 	call("PUT", "/employees/"+membership+"/rule", owner, `{"permission":"employees.read","effect":"deny"}`, 204)
 	call("GET", "/employees", employee, "", 403)
@@ -106,7 +139,7 @@ func TestEmployeeAccess(t *testing.T) {
 	call("GET", "/roles", employee, "", 403)
 	call("PUT", "/workspace/plugins/sample", employee, "{}", 403)
 	call("PUT", "/roles/viewer", owner, `{"permissions":["unknown.read"]}`, 400)
-	call("POST", "/employees", employee, "{}", 403)
+	call("POST", "/employees", employee, "{}", 405)
 	call("DELETE", "/roles/viewer", owner, "", 409)
 	call("PUT", "/roles/viewer", owner, `{"permissions":[]}`, 200)
 	call("GET", "/employees", employee, "", 403)
