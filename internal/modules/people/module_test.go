@@ -52,14 +52,14 @@ INSERT INTO employees VALUES ('00000000-0000-4000-8000-000000000001');
 INSERT INTO persons(last_name,first_name,middle_name,registration_address,actual_address) VALUES ('Test','Name','','','');
 INSERT INTO staff SELECT p.id,e.id FROM persons p CROSS JOIN employees e;
 INSERT INTO roles SELECT id,'investor' FROM persons;
-`+strings.ReplaceAll(links, "public.employees", "people.employees")); err != nil {
+`+strings.ReplaceAll(links, "public.employees", "people.employees")+extraFields); err != nil {
 		t.Fatal(err)
 	}
 	var linked bool
 	if err = db.QueryRowContext(ctx, `SELECT employee_id='00000000-0000-4000-8000-000000000001' AND roles=ARRAY['investor'] FROM people.cards`).Scan(&linked); err != nil || !linked {
 		t.Fatal("missing migrated employee or role", err)
 	}
-	m := module{db}
+	m := module{db: db}
 	call := func(h http.HandlerFunc, method, path, id, body, typ string, code int) string {
 		r := httptest.NewRequest(method, path, strings.NewReader(body)).WithContext(context.WithValue(ctx, rbac.UserKey, rbac.User{ID: "test"}))
 		r.SetPathValue("id", id)
@@ -73,7 +73,7 @@ INSERT INTO roles SELECT id,'investor' FROM persons;
 	}
 	body := `{"first_name":"Иван","last_name":"Иванов","client":"active","roles":["guarantor","investor"],"contacts":[{"kind":"phone","value":"8 900 111 22 33","primary":true}]}`
 	var result struct{ ID string }
-	json.Unmarshal([]byte(call(m.save, "POST", "/people", "", body, "application/json", 200)), &result)
+	json.Unmarshal([]byte(call(m.save, "POST", "/people", "", strings.Replace(body, "{", `{"extra":{"wp:demo:ref":"test-ref"},`, 1), "application/json", 200)), &result)
 	id := result.ID
 	call(m.save, "POST", "/people", "", strings.Replace(body, "8 900 111 22 33", "+79001112233", 1), "application/json", 409)
 	var list struct {
@@ -91,7 +91,7 @@ INSERT INTO roles SELECT id,'investor' FROM persons;
 	call(m.save, "PUT", "/people/"+id, id, strings.Replace(updated, "active", "blacklisted", 1), "application/json", 200)
 	call(m.save, "PUT", "/people/"+id, id, updated, "application/json", 409)
 	got := call(m.get, "GET", "/people/"+id, id, "", "", 200)
-	if !strings.Contains(got, list.Items[0].Client) || !strings.Contains(got, "blacklisted") {
+	if !strings.Contains(got, "test-ref") || !strings.Contains(got, list.Items[0].Client) || !strings.Contains(got, "blacklisted") {
 		t.Fatal(got)
 	}
 	var b bytes.Buffer

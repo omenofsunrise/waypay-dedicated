@@ -146,3 +146,6 @@ export const money = (n: number | string) =>
   }).format(Number(n) / 100)
 export const field = (d: FormData, name: string) =>
   String(d.get(name) || '').trim()
+
+export const terminationDate = (value: string) =>
+  new Date(value).toLocaleDateString('ru-RU', { timeZone: 'Europe/Moscow' })

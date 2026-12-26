@@ -36,6 +36,11 @@ export function useDraftForm<T>(
   const form = useRef<HTMLFormElement>(null)
   const previous = useRef<string | undefined>(undefined)
   const cleared = useRef(false)
+  // Plugins may arrive after the initial form render or remount after a settings change.
+  const extras = useRef(Object.fromEntries(
+    Object.entries(initial.data?.fields ?? {}).filter(([name]) => name.startsWith('wp:')),
+  ))
+  const restored = useRef(new WeakSet<HTMLInputElement>())
   const [status, setStatus] = useState(initial.invalid ? 'error' : initial.data ? 'restored' : 'empty')
   useEffect(() => {
     if (status !== 'restored') return
@@ -45,10 +50,17 @@ export function useDraftForm<T>(
   const [, changed] = useReducer(n => n + 1, 0)
   useLayoutEffect(() => {
     if (!key || !form.current || cleared.current) return
-    const fields: Record<string, string> = {}
+    const fields: Record<string, string> = { ...extras.current }
     // Include disabled fields during preview and submission.
     for (const input of form.current.querySelectorAll('input[name]')) {
       if (!(input instanceof HTMLInputElement) || input.hasAttribute('data-price')) continue
+      if (input.name.startsWith('wp:')) {
+        const saved = extras.current[input.name]
+        if (!restored.current.has(input) && saved !== undefined) input.value = saved
+        restored.current.add(input)
+        fields[input.name] = extras.current[input.name] = input.value
+        continue
+      }
       const value = initial.data?.fields[input.name]
       if (previous.current === undefined && typeof value === 'string') {
         if (input.hasAttribute('data-calendar')) {

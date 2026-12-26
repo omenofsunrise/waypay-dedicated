@@ -165,6 +165,14 @@ func (k *Kernel) LoadAll(modules []sdk.Module) error {
 				hooks[point] = nil
 				return nil
 			},
+			HasHooks: func(operation string) bool {
+				for _, point := range phases(operation) {
+					if len(k.hooks[point]) > 0 {
+						return true
+					}
+				}
+				return false
+			},
 			DeclareOperation: func(op, perm string) (err error) {
 				defer func() { recordError(err) }()
 				if _, ok := permissions[perm]; !ok || !strings.HasPrefix(op, name+".v1.") || !ownedInteraction(name, op) || op == name+".v1." {

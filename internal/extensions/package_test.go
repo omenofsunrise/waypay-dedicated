@@ -176,8 +176,23 @@ func TestSignedUI(t *testing.T) {
 			t.Fatal(name)
 		}
 	}
-	manifest.UI.API = 2
+	manifest.UI.API = 3
 	if manifest.validate() == nil {
 		t.Fatal("incompatible UI API accepted")
+	}
+}
+
+func TestRPCManifest(t *testing.T) {
+	m := Manifest{Format: 1, ID: "demo", Version: "1.0.0", Platform: HostPlatform(), KernelAPI: "*", Permissions: []string{"sales.read"}, UI: &UI{API: 2, Title: "Demo", Permission: "sales.read"}}
+	for name, perm := range map[string]string{"get.v1": "sales.read", "../get": "sales.read", "set": "sales.pay"} {
+		m.UI.RPC = map[string]string{name: perm}
+		if (m.validate() == nil) != (name == "get.v1") {
+			t.Fatalf("invalid result for %q", name)
+		}
+	}
+	m.UI.API = 1
+	m.UI.RPC = map[string]string{"get.v1": "sales.read"}
+	if m.validate() == nil {
+		t.Fatal("v1 cannot declare RPC")
 	}
 }

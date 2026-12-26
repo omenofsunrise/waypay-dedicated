@@ -27,10 +27,12 @@ import {
   phonePattern,
   today,
 } from './client-input'
-import { Wait, Title } from './Parts'
+import { extraFields } from './extra-fields'
+import { Wait, Title, Page } from './Parts'
 
 type Contact = { kind: 'phone' | 'email'; value: string; primary: boolean }
-type Person = {
+export type Person = {
+  extra?: Record<string, string>
   client_id: string | null
   id: string
   full_name: string
@@ -47,7 +49,7 @@ type Person = {
   archived: boolean
   revision: number
 }
-type Doc = {
+export type Doc = {
   id: string
   kind: string
   series: string
@@ -62,14 +64,15 @@ const states: Record<string, string> = {
   blacklisted: 'В чёрном списке',
   archived: 'В архиве',
 }
-const roles: Record<string, string> = {
-  investor: 'Инвестор',
-  guarantor: 'Поручитель',
+function clientLabels(p: Person) {
+  return [
+    p.roles.includes('investor') && 'Инвестор',
+    p.employee_id && 'Сотрудник',
+  ].filter(Boolean)
 }
 function Tags({ p }: { p: Person }) {
   const names = [
-    ...p.roles.map((r) => roles[r]),
-    p.employee_id && 'Сотрудник',
+    ...clientLabels(p),
     p.archived && 'Карточка в архиве',
   ]
   return (
@@ -290,12 +293,7 @@ function ClientTable({ people }: { people: Person[] }) {
             p.contacts.find((c) => c.kind === kind && c.primary)?.value
           const phone = primary('phone'),
             email = primary('email')
-          const secondary = [
-            ...p.roles.map((r) => roles[r]),
-            p.employee_id && 'Сотрудник',
-          ]
-            .filter(Boolean)
-            .join(' · ')
+          const secondary = clientLabels(p).join(' · ')
           return (
             <tr
               key={p.id}
@@ -355,15 +353,15 @@ function Profile({ p }: { p: Person }) {
   const [edit, set] = useState(false)
   if (edit) return <ClientEditor p={p} cancel={() => set(false)} />
   return (
-    <>
+    <Page route="client" data={p}>
       <Title
-        actions={
+        actions={<Page route="client.actions" data={p}>{
           can('people.manage') && (
             <button className="primary" onClick={() => set(true)}>
               <Pencil /> Изменить
             </button>
           )
-        }
+        }</Page>}
       >
         {p.full_name}
       </Title>
@@ -404,7 +402,7 @@ function Profile({ p }: { p: Person }) {
         </div>
       </section>
       {can('documents.read') && <Documents id={p.id} />}
-    </>
+    </Page>
   )
 }
 const nextNameField = {
@@ -488,9 +486,10 @@ function ClientForm({ p, cancel, onCreated, notifyRestore, reset }: EditorProps 
       const result = await api<{ id: string }>(
         p ? '/people/' + p.id : '/people',
         {
-          ...Object.fromEntries(d),
+          ...Object.fromEntries([...d].filter(([key]) => !key.startsWith('wp:'))),
+          extra: extraFields(d),
           client: p ? field(d, 'client') : 'active',
-          roles: d.getAll('roles'),
+          roles: p?.roles ?? [],
           contacts,
           archived: d.has('archived'),
           employee_id: d.has('employee_id')
@@ -629,6 +628,7 @@ function ClientForm({ p, cancel, onCreated, notifyRestore, reset }: EditorProps 
           </div>
         ))}
       </section>
+      <Page route="client.fields" data={p} />
       {error && <p role="alert">{error}</p>}
       <div className="actions">
         <button

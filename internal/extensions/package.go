@@ -29,6 +29,7 @@ const (
 )
 
 type Package struct {
+	rpc        *callback
 	UIAssets   map[string]string
 	Manifest   Manifest
 	SHA256     string

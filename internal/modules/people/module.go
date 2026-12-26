@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/lib/pq"
 	"waypay_dedicated/internal/httpapi"
+	"waypay_dedicated/internal/modules/checks"
 	"waypay_dedicated/internal/rbac"
 	"waypay_dedicated/sdk"
 )
@@ -24,7 +25,10 @@ var schema string
 //go:embed links.sql
 var links string
 
-type module struct{ db *sql.DB }
+type module struct {
+	db   *sql.DB
+	host *sdk.Context
+}
 
 func New() sdk.Module { return &module{} }
 func (*module) Manifest() sdk.Manifest {
@@ -35,9 +39,16 @@ func (*module) Manifest() sdk.Manifest {
 		{Key: "documents.manage", Description: "Добавление и архивирование документов"},
 	}}
 }
+
+const extraFields = `ALTER TABLE people.persons ADD COLUMN extra jsonb NOT NULL DEFAULT '{}' CHECK (octet_length(extra::text)<=131072);`
+
 func (m *module) Register(c *sdk.Context) error {
 	m.db = c.DB
-	if err := c.Migrations.Register(sdk.Migration{Version: 1, Name: "people", After: []string{"employees/2"}, UpSQL: schema}, sdk.Migration{Version: 2, Name: "employee_person", UpSQL: links}); err != nil {
+	m.host = c
+	if err := c.DeclareOperation("people.v1.CheckPerson", "people.manage"); err != nil {
+		return err
+	}
+	if err := c.Migrations.Register(sdk.Migration{Version: 1, Name: "people", After: []string{"employees/2"}, UpSQL: schema}, sdk.Migration{Version: 2, Name: "employee_person", UpSQL: links}, sdk.Migration{Version: 3, Name: "extension_fields", UpSQL: extraFields}); err != nil {
 		return err
 	}
 	for _, a := range []struct {
@@ -84,7 +95,7 @@ func (m *module) query(w http.ResponseWriter, r *http.Request, q string, args ..
 	httpapi.WriteJSON(w, 200, result)
 }
 func (m *module) get(w http.ResponseWriter, r *http.Request) {
-	m.query(w, r, "SELECT row_to_json(p) FROM people.cards p WHERE id=$1", r.PathValue("id"))
+	m.query(w, r, "SELECT to_jsonb(p)||jsonb_build_object('extra',s.extra) FROM people.cards p JOIN people.persons s USING(id) WHERE id=$1", r.PathValue("id"))
 }
 
 var separators = strings.NewReplacer(" ", "", "-", "", "(", "", ")", "", "+", "")
@@ -112,22 +123,24 @@ func (m *module) list(w http.ResponseWriter, r *http.Request) {
 }
 
 type contact struct {
-	Kind, Value string
-	Primary     bool
+	Kind    string `json:"kind"`
+	Value   string `json:"value"`
+	Primary bool   `json:"primary"`
 }
 type card struct {
-	Last         string `json:"last_name"`
-	First        string `json:"first_name"`
-	Middle       string `json:"middle_name"`
-	Birth        string `json:"birth_date"`
-	Registration string `json:"registration_address"`
-	Actual       string `json:"actual_address"`
-	Employee     string `json:"employee_id"`
-	Client       string
-	Archived     bool
-	Contacts     []contact
-	Roles        []string
-	Revision     int64
+	Extra        sdk.ExtraFields `json:"extra,omitempty"`
+	Last         string          `json:"last_name"`
+	First        string          `json:"first_name"`
+	Middle       string          `json:"middle_name"`
+	Birth        string          `json:"birth_date"`
+	Registration string          `json:"registration_address"`
+	Actual       string          `json:"actual_address"`
+	Employee     string          `json:"employee_id"`
+	Client       string          `json:"client"`
+	Archived     bool            `json:"archived"`
+	Contacts     []contact       `json:"contacts"`
+	Roles        []string        `json:"roles"`
+	Revision     int64           `json:"revision"`
 }
 
 var phone = regexp.MustCompile("^[+]?[0-9 ()-]+$")
@@ -140,6 +153,7 @@ func validDate(s string) bool {
 	d, e := time.Parse(time.DateOnly, s)
 	return e == nil && d.Year() > 0 && !d.After(time.Now())
 }
+
 var personName = regexp.MustCompile(`^\p{L}[\p{L}\p{M}]*(?:[ '’-]\p{L}[\p{L}\p{M}]*)*$`)
 
 func (c *card) validate() string {
@@ -193,11 +207,19 @@ func (m *module) save(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, 400, "Некорректная карточка")
 		return
 	}
+	extra, err := c.Extra.JSON()
+	if err != nil {
+		httpapi.WriteError(w, 422, "Проверьте поля расширений")
+		return
+	}
 	if msg := c.validate(); msg != "" {
 		httpapi.WriteError(w, 422, msg)
 		return
 	}
 	ctx := r.Context()
+	if !checks.Allow(ctx, w, m.host, "people.v1.CheckPerson", r.PathValue("id"), "", c) {
+		return
+	}
 	tx, err := m.db.BeginTx(ctx, nil)
 	if err != nil {
 		fail(w, err)
@@ -205,14 +227,14 @@ func (m *module) save(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	id := r.PathValue("id")
-	args := []any{c.Last, c.First, c.Middle, c.Birth, c.Registration, c.Actual, c.Archived}
+	args := []any{c.Last, c.First, c.Middle, c.Birth, c.Registration, c.Actual, c.Archived, extra}
 	var rev int64
 	if id == "" {
-		err = tx.QueryRowContext(ctx, `INSERT INTO people.persons(last_name,first_name,middle_name,birth_date,registration_address,actual_address,archived)
- VALUES($1,$2,$3,nullif($4,'')::date,$5,$6,$7) RETURNING id,revision`, args...).Scan(&id, &rev)
+		err = tx.QueryRowContext(ctx, `INSERT INTO people.persons(last_name,first_name,middle_name,birth_date,registration_address,actual_address,archived,extra)
+ VALUES($1,$2,$3,nullif($4,'')::date,$5,$6,$7,$8) RETURNING id,revision`, args...).Scan(&id, &rev)
 	} else {
 		err = tx.QueryRowContext(ctx, `UPDATE people.persons SET last_name=$1,first_name=$2,middle_name=$3,birth_date=nullif($4,'')::date,
- registration_address=$5,actual_address=$6,archived=$7,updated_at=now(),revision=revision+1 WHERE id=$8 AND revision=$9 RETURNING revision`, append(args, id, c.Revision)...).Scan(&rev)
+ registration_address=$5,actual_address=$6,archived=$7,extra=extra||$8::jsonb,updated_at=now(),revision=revision+1 WHERE id=$9 AND revision=$10 RETURNING revision`, append(args, id, c.Revision)...).Scan(&rev)
 		if errors.Is(err, sql.ErrNoRows) {
 			httpapi.WriteError(w, 409, "Карточка изменилась. Обновите страницу")
 			return

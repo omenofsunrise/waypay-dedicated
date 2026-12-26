@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"waypay_dedicated/internal/httpapi"
+	"waypay_dedicated/internal/modules/checks"
 	"waypay_dedicated/internal/rbac"
 	"waypay_dedicated/sdk"
 
@@ -31,6 +32,15 @@ var removeSupplier string
 //go:embed payments.sql
 var payments string
 
+//go:embed initial_payment.sql
+var initialPayment string
+
+//go:embed details.sql
+var details string
+
+const extraFields = `ALTER TABLE sales.contracts ADD COLUMN extra jsonb NOT NULL DEFAULT '{}';
+ALTER TABLE sales.payments ADD COLUMN extra jsonb NOT NULL DEFAULT '{}';`
+
 //go:embed remove_delivery.sql
 var removeDelivery string
 
@@ -44,6 +54,7 @@ func (*module) Manifest() sdk.Manifest {
 		{Key: "sales.read", Description: "Рассрочки, цены закупки и графики"},
 		{Key: "sales.create", Description: "Оформление рассрочки"},
 		{Key: "sales.settings", Description: "Настройка нумерации договоров"},
+		{Key: "sales.terminate", Description: "Расторжение договоров рассрочки"},
 		{Key: "sales.pay", Description: "Регистрация оплат по рассрочкам"},
 	}}
 }
@@ -54,11 +65,19 @@ func (m *module) Register(c *sdk.Context) error {
 		sdk.Migration{Version: 2, Name: "remove_supplier", UpSQL: removeSupplier},
 		sdk.Migration{Version: 3, Name: "payments", UpSQL: payments},
 		sdk.Migration{Version: 4, Name: "remove_delivery", UpSQL: removeDelivery},
+		sdk.Migration{Version: 5, Name: "lifecycle", UpSQL: lifecycle},
+		sdk.Migration{Version: 6, Name: "initial_payment", UpSQL: initialPayment},
+		sdk.Migration{Version: 7, Name: "details", UpSQL: details},
+		sdk.Migration{Version: 8, Name: "extension_fields", UpSQL: extraFields},
 	); err != nil {
 		return err
 	}
-	if err := c.DeclareOperation("sales.v1.Schedule", "sales.create"); err != nil {
-		return err
+	for _, op := range []struct{ name, permission string }{
+		{"Schedule", "sales.create"}, {"CheckContract", "sales.create"}, {"CheckPayment", "sales.pay"}, {"CheckTermination", "sales.terminate"},
+	} {
+		if err := c.DeclareOperation("sales.v1."+op.name, op.permission); err != nil {
+			return err
+		}
 	}
 	for _, a := range []struct {
 		method, path string
@@ -70,6 +89,9 @@ func (m *module) Register(c *sdk.Context) error {
 		{"GET", "/sales", nil, m.list}, {"GET", "/sales/{id}", nil, m.detail},
 		{"POST", "/sales/preview", []string{"sales.create", "people.read"}, m.sale},
 		{"POST", "/sales", []string{"sales.create", "people.read"}, m.sale},
+		{"PUT", "/sales/{id}/favorite", nil, m.favorite},
+		{"POST", "/sales/{id}/terminate", []string{"sales.terminate"}, m.terminate},
+		{"PUT", "/sales/{id}/schedule-note", []string{"sales.pay"}, m.scheduleNote},
 		{"POST", "/sales/{id}/payments", []string{"sales.pay"}, m.payment},
 	} {
 		if err := c.RegisterRoute(sdk.Route{Method: a.method, Path: a.path, Policy: &sdk.Policy{Rules: append([]string{"sales.read"}, a.rules...)}, Handler: func(w http.ResponseWriter, r *http.Request) {
@@ -105,17 +127,39 @@ func (m *module) query(w http.ResponseWriter, r *http.Request, q string, args ..
 func (m *module) list(w http.ResponseWriter, r *http.Request) {
 	p := httpapi.ParsePage(r, 30, 100)
 	q := r.URL.Query()
-	m.query(w, r, `WITH matches AS (SELECT * FROM sales.summary WHERE strpos(lower(customer||' '||goods||' '||number::text),lower($1))>0 AND ($2='' OR client_id=nullif($2,'')::uuid))
+	filter := q.Get("filter")
+	switch filter {
+	case "", "all", "mine", "overdue", "archive", "terminated":
+	default:
+		httpapi.WriteError(w, 400, "Неизвестный фильтр рассрочек")
+		return
+	}
+	actor := r.Context().Value(rbac.UserKey).(rbac.User).ID
+	m.query(w, r, `WITH matches AS (
+ SELECT * FROM sales.registry WHERE
+ CASE $5::text
+ WHEN 'terminated' THEN terminated_at IS NOT NULL
+ WHEN 'archive' THEN terminated_at IS NULL AND balance=0
+ WHEN 'mine' THEN terminated_at IS NULL AND balance>0 AND author=$6
+ WHEN 'overdue' THEN terminated_at IS NULL AND overdue>0
+ ELSE terminated_at IS NULL AND balance>0 END
+ AND (NOT $7::boolean OR favorite)
+ AND strpos(lower(customer||' '||goods||' '||number::text),lower($1))>0
+ AND ($2='' OR client_id=nullif($2,'')::uuid))
  SELECT json_build_object('total',(SELECT count(*) FROM matches),'items',coalesce(json_agg(t ORDER BY number DESC),'[]'))
- FROM (SELECT * FROM matches ORDER BY number DESC LIMIT $3 OFFSET $4)t`, strings.TrimSpace(q.Get("search")), q.Get("client"), p.Limit, p.Offset)
+ FROM (SELECT * FROM matches ORDER BY number DESC LIMIT $3 OFFSET $4)t`, strings.TrimSpace(q.Get("search")), q.Get("client"), p.Limit, p.Offset, filter, actor, q.Get("favorite") == "true")
 }
 func (m *module) detail(w http.ResponseWriter, r *http.Request) {
 	m.query(w, r, `SELECT to_jsonb(s)||jsonb_build_object(
- 'payments',coalesce((SELECT json_agg(json_build_object('paid_on',paid_on,'amount',amount,'author',author,'recorded_at',recorded_at) ORDER BY paid_on DESC,recorded_at DESC) FROM sales.payments WHERE contract_id=s.id),'[]'),
+ 'extra',(SELECT extra FROM sales.contracts WHERE id=s.id),
+ 'person_id',(SELECT person_id FROM people.clients WHERE id=s.client_id),
+ 'related',coalesce((SELECT json_agg(json_build_object('id',r.id,'number',r.number,'signed',r.signed,'balance',r.balance,'overdue',r.overdue) ORDER BY r.number DESC) FROM sales.summary r WHERE r.client_id=s.client_id AND r.id<>s.id),'[]'),
+ 'payments',coalesce((SELECT json_agg(json_build_object('extra',extra,'method',method,'note',note,'is_initial',is_initial,'paid_on',paid_on,'amount',amount,'author',author,'recorded_at',recorded_at) ORDER BY paid_on DESC,recorded_at DESC) FROM sales.payments WHERE contract_id=s.id),'[]'),
  'items',(SELECT json_agg(i ORDER BY position) FROM sales.items i WHERE contract_id=s.id),
- 'lines',(SELECT json_agg(l ORDER BY num) FROM sales.schedule l WHERE contract_id=s.id),
+ 'lines',(SELECT json_agg(to_jsonb(l)||jsonb_build_object('note',coalesce(n.note,'')) ORDER BY l.num)
+ FROM sales.schedule l LEFT JOIN sales.schedule_notes n USING(contract_id,num) WHERE l.contract_id=s.id),
  'guarantors',coalesce((SELECT json_agg(g ORDER BY name) FROM sales.guarantors g WHERE contract_id=s.id),'[]'))
- FROM sales.summary s WHERE id=$1`, r.PathValue("id"))
+ FROM sales.registry s WHERE id=$1 AND (terminated_at IS NOT NULL)=$2`, r.PathValue("id"), r.URL.Query().Get("filter") == "terminated")
 }
 func (m *module) calculate(ctx context.Context, t terms) (plan, error) {
 	var disabled []string
@@ -143,6 +187,11 @@ func (m *module) sale(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(s.New) > 0 && !m.host.Authorize(r.Context(), sdk.Policy{Rules: []string{"people.manage"}}, sdk.Attributes{}) {
 		httpapi.WriteError(w, 403, "Нет прав на создание поручителя")
+		return
+	}
+	extra, err := s.Extra.JSON()
+	if err != nil {
+		httpapi.WriteError(w, 422, "Проверьте поля расширений")
 		return
 	}
 	cost, err := s.validate()
@@ -185,6 +234,10 @@ func (m *module) sale(w http.ResponseWriter, r *http.Request) {
 	}
 	if !preview && !slices.Equal(s.Lines, p.Lines) {
 		httpapi.WriteError(w, 409, "График изменился. Рассчитайте его ещё раз")
+		return
+	}
+	s.Lines = p.Lines
+	if !checks.Allow(ctx, w, m.host, "sales.v1.CheckContract", "", key, s) {
 		return
 	}
 	tx, err := m.host.DB.BeginTx(ctx, nil)
@@ -239,8 +292,8 @@ func (m *module) sale(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteJSON(w, 200, map[string]any{"cost": cost, "total": s.Total, "lines": p.Lines, "customer": customer, "guarantors": names})
 		return
 	}
-	err = tx.QueryRowContext(ctx, `INSERT INTO sales.contracts(request_key,fingerprint,client_id,customer,signed,first_payment,months,cost,total,initial,author)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`, key, hash[:], s.Client, customer, s.Signed, s.First, s.Months, cost, s.Total, s.Initial, actor).Scan(&id)
+	err = tx.QueryRowContext(ctx, `INSERT INTO sales.contracts(request_key,fingerprint,client_id,customer,signed,first_payment,months,cost,total,initial,author,extra)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`, key, hash[:], s.Client, customer, s.Signed, s.First, s.Months, cost, s.Total, s.Initial, actor, extra).Scan(&id)
 	exec := func(q string, args ...any) {
 		if err == nil {
 			_, err = tx.ExecContext(ctx, q, args...)
@@ -258,8 +311,16 @@ func (m *module) sale(w http.ResponseWriter, r *http.Request) {
  INSERT INTO people.person_roles(person_id,role) VALUES($1,'guarantor') ON CONFLICT DO NOTHING RETURNING person_id
  ) UPDATE people.persons SET revision=revision+1,updated_at=now() FROM added WHERE id=added.person_id`, g)
 	}
+	var paymentID string
+	if err == nil && s.Initial > 0 {
+		err = tx.QueryRowContext(ctx, `INSERT INTO sales.payments(request_key,contract_id,amount,paid_on,author,is_initial)
+ VALUES(gen_random_uuid(),$1,$2,$3,$4,true) RETURNING request_key`, id, s.Initial, s.Signed, actor).Scan(&paymentID)
+	}
 	if err == nil {
 		err = m.host.PublishEvent(ctx, tx, "sales.created.v1", map[string]string{"id": id})
+	}
+	if err == nil && s.Initial > 0 {
+		err = m.host.PublishEvent(ctx, tx, "sales.payment.v1", map[string]string{"id": id, "payment_id": paymentID})
 	}
 	if err == nil {
 		err = tx.Commit()
@@ -272,17 +333,50 @@ func (m *module) sale(w http.ResponseWriter, r *http.Request) {
 }
 func (m *module) payment(w http.ResponseWriter, r *http.Request) {
 	var p struct {
-		Amount int64  `json:"amount"`
-		PaidOn string `json:"paid_on"`
+		Extra  sdk.ExtraFields `json:"extra,omitempty"`
+		Amount int64           `json:"amount"`
+		PaidOn string          `json:"paid_on"`
+		Method string          `json:"method"`
+		Note   string          `json:"note"`
 	}
 	id, key := r.PathValue("id"), r.Header.Get("Idempotency-Key")
-	if !uuid(id) || !uuid(key) || httpapi.DecodeJSON(w, r, &p) != nil || p.Amount <= 0 || day(p.PaidOn).IsZero() || p.PaidOn > today() {
+	if !uuid(id) || !uuid(key) || httpapi.DecodeJSON(w, r, &p) != nil || p.Amount <= 0 || day(p.PaidOn).IsZero() {
 		httpapi.WriteError(w, 422, "Проверьте сумму и дату оплаты")
+		return
+	}
+	extra, err := p.Extra.JSON()
+	if err != nil {
+		httpapi.WriteError(w, 422, "Проверьте поля расширений")
+		return
+	}
+	p.Note = strings.TrimSpace(p.Note)
+	if !slices.Contains([]string{"cash", "transfer"}, p.Method) || len([]rune(p.Note)) > 1000 {
+		httpapi.WriteError(w, 422, "Проверьте способ оплаты и заметку")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	actor := ctx.Value(rbac.UserKey).(rbac.User).ID
+	// Retry a committed receipt without depending on the current plugin state.
+	// Repeat under the row lock to cover concurrent first submissions.
+	replayed := func(q interface {
+		QueryRowContext(context.Context, string, ...any) *sql.Row
+	}) bool { var same bool; err := q.QueryRowContext(ctx, "SELECT contract_id=$2 AND amount=$3 AND paid_on=$4 AND author=$5 AND method=$6 AND note=$7 AND extra=$8::jsonb FROM sales.payments WHERE request_key=$1", key, id, p.Amount, p.PaidOn, actor, p.Method, p.Note, extra).Scan(&same); switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return false
+	case err != nil:
+		fail(w, err)
+	case !same:
+		httpapi.WriteError(w, 409, "Ключ уже использован для другой оплаты")
+	default:
+		w.WriteHeader(204)
+	}; return true }
+	if m.host.HasHooks != nil && m.host.HasHooks("sales.v1.CheckPayment") && replayed(m.host.DB) {
+		return
+	}
+	if !checks.Allow(ctx, w, m.host, "sales.v1.CheckPayment", id, key, p) {
+		return
+	}
 	tx, err := m.host.DB.BeginTx(ctx, nil)
 	if err != nil {
 		fail(w, err)
@@ -296,18 +390,11 @@ func (m *module) payment(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	var same bool
-	err = tx.QueryRowContext(ctx, "SELECT contract_id=$2 AND amount=$3 AND paid_on=$4 AND author=$5 FROM sales.payments WHERE request_key=$1", key, id, p.Amount, p.PaidOn, actor).Scan(&same)
-	if err == nil {
-		if !same {
-			httpapi.WriteError(w, 409, "Ключ уже использован для другой оплаты")
-			return
-		}
-		w.WriteHeader(204)
+	if err = activeContract(ctx, tx, id); err != nil {
+		fail(w, err)
 		return
 	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		fail(w, err)
+	if replayed(tx) {
 		return
 	}
 	if err = tx.QueryRowContext(ctx, "SELECT coalesce(sum(amount),0) FROM sales.payments WHERE contract_id=$1", id).Scan(&paid); err != nil {
@@ -318,7 +405,7 @@ func (m *module) payment(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, 422, "Дата оплаты раньше рассрочки или сумма превышает остаток долга")
 		return
 	}
-	_, err = tx.ExecContext(ctx, "INSERT INTO sales.payments(request_key,contract_id,amount,paid_on,author) VALUES($1,$2,$3,$4,$5)", key, id, p.Amount, p.PaidOn, actor)
+	_, err = tx.ExecContext(ctx, "INSERT INTO sales.payments(request_key,contract_id,amount,paid_on,author,method,note,extra) VALUES($1,$2,$3,$4,$5,$6,$7,$8)", key, id, p.Amount, p.PaidOn, actor, p.Method, p.Note, extra)
 	if err == nil {
 		err = m.host.PublishEvent(ctx, tx, "sales.payment.v1", map[string]string{"id": id, "payment_id": key})
 	}

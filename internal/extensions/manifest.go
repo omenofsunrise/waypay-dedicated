@@ -67,6 +67,7 @@ type WorkerDeclaration struct {
 }
 
 type UI struct {
+	RPC        map[string]string `json:"rpc,omitempty"`
 	Fields     sdk.Fields        `json:"fields,omitempty"`
 	Policy     *sdk.Policy       `json:"policy,omitempty"`
 	API        int               `json:"api"`
@@ -178,8 +179,13 @@ func (m Manifest) validate() error {
 	}
 
 	if ui := m.UI; ui != nil {
-		if ui.API != 1 || !permissions[ui.Permission] || strings.TrimSpace(ui.Title) == "" || len(ui.Title) > 180 || len(ui.Settings) > 20 {
-			return fmt.Errorf("invalid UI, expected api 1 and a requested permission")
+		if (ui.API != 1 && ui.API != 2) || (ui.API == 1 && len(ui.RPC) > 0) || !permissions[ui.Permission] || strings.TrimSpace(ui.Title) == "" || len(ui.Title) > 180 || len(ui.Settings) > 20 {
+			return fmt.Errorf("invalid UI, expected api 1 or 2 (RPC requires 2) and a requested permission")
+		}
+		for method, perm := range ui.RPC {
+			if !identifier.MatchString(method) || len(method) > 100 || !permissions[perm] {
+				return fmt.Errorf("invalid RPC method or permission %q", method)
+			}
 		}
 		for k, label := range ui.Settings {
 			if !identifier.MatchString(k) || len(k) > 64 || len(label) > 180 || strings.TrimSpace(label) == "" {

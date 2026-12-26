@@ -1,16 +1,23 @@
+import { PaymentMethod } from './PaymentMethod'
+import { ContractPerson } from './ContractPeople'
+import { PaymentTables, Goods, Related } from './ContractPanels'
+import { scheduleRows } from './schedule-rows'
+import { Register, Favorite, type Summary } from './Contracts'
 import { numberingPath, type Numbering } from './Settings'
 import { DateInput } from './DateInput'
 import { useRef, useState, type FormEvent } from 'react'
-import { ArrowLeft, Plus, X, ChevronRight } from 'lucide-react'
-import { api, date, money, useData, message, field } from './api'
+import { ArrowLeft, Plus, X, ChevronRight, UserRound, Wallet, Package, ShieldCheck } from 'lucide-react'
+import { api, date, terminationDate, money, useData, message, field } from './api'
 import { useWorkspace } from './model'
-import { Wait, Title } from './Parts'
+import { extraFields } from './extra-fields'
+import { Wait, Title, Page } from './Parts'
 import { formatPhone } from './client-input'
 import { ClientEditor } from './Clients'
 import { useDraft, useDraftForm } from './drafts'
 import { acceptsAmount, editRubles } from './rubles'
 import { calculateDeposit, calculatePrice, emptyPrice, type Deposit, type Price, type Unit } from './pricing'
 import './sales.css'
+import './deal.css'
 
 type Person = {
   id: string
@@ -42,21 +49,13 @@ type Plan = {
   total: number
   lines: { num: number; amount: number; due: string }[]
 }
-type Summary = {
-  id: string
-  number: number
-  customer: string
-  signed: string
-  goods: string
-  total: number
-  paid: number
-  balance: number
-  created_at: string
-}
-type Contract = Summary &
-  Plan &
+export type Contract = Summary &
   Terms & {
-    payments: { paid_on: string; amount: number; author: string; recorded_at: string }[]
+    extra: Record<string, string>
+    person_id: string
+    related: Pick<Summary, 'id' | 'signed' | 'number' | 'balance' | 'overdue'>[]
+    lines: { num: number; due: string; amount: number; note: string }[]
+    payments: { extra: Record<string, string>; method: string; note: string; is_initial: boolean; paid_on: string; amount: number; author: string; recorded_at: string }[]
     guarantors: { person_id: string; name: string }[]
     author: string
   }
@@ -68,12 +67,6 @@ function nextMonth(s: string) {
   last.setUTCDate(Math.min(last.getUTCDate(), d.getUTCDate()))
   return last.toISOString().slice(0, 10)
 }
-const back = (
-  <a className="back" href="#sales">
-    <ArrowLeft />
-    Все рассрочки
-  </a>
-)
 export function Sales({ path }: { path: string }) {
   const { can } = useWorkspace()
   const [page, params] = path.split('?')
@@ -93,97 +86,11 @@ export function Sales({ path }: { path: string }) {
           <p role="alert">Нет прав на оформление рассрочки</p>
         )
       ) : page && page !== 'list' ? (
-        <Details key={page} id={page} />
+        <Details key={path} id={page} query={q} />
       ) : (
-        <Register key={path} client={q.get('client') || ''} create={create} />
+        <Register key={path} query={q} create={create} />
       )}
     </div>
-  )
-}
-function Register({ client, create }: { client: string; create: boolean }) {
-  const { revision } = useWorkspace()
-  const [search, setSearch] = useState(''),
-    [offset, setOffset] = useState(0)
-  const { data, error } = useData<{ items: Summary[]; total: number }>(
-    '/sales?' + new URLSearchParams({ client, search, offset: String(offset) }),
-    revision,
-  )
-  return (
-    <>
-      {client && back}
-      <Title
-        actions={
-          create && (
-            <a className="primary" href="#sales/new">
-              <Plus />
-              Новая рассрочка
-            </a>
-          )
-        }
-      >
-        {client ? 'Рассрочки клиента' : 'Рассрочки'}
-      </Title>
-      <div className="card">
-        <div className="padded">
-          <input
-            type="search"
-            aria-label="Поиск рассрочек"
-            placeholder="Клиент, товар или номер рассрочки"
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value)
-              setOffset(0)
-            }}
-          />
-        </div>
-        {!data ? (
-          <Wait error={error} />
-        ) : !data.total ? (
-          <div className="empty">
-            {search ? 'Ничего не найдено' : 'Рассрочек пока нет'}
-          </div>
-        ) : (
-          <>
-            {data.items.map((s) => (
-              <a className="sale-row" href={'#sales/' + s.id} key={s.id}>
-                <span>
-                  № {s.number}
-                  <small>{date(s.signed)}</small>
-                </span>
-                <span>
-                  <b>{s.customer}</b>
-                  <small>{s.goods}</small>
-                </span>
-                <span>
-                  <b>{money(s.total)}</b>
-                  <small>
-                    {s.balance ? 'Долг ' + money(s.balance) : 'Погашено'}
-                  </small>
-                </span>
-                <ChevronRight />
-              </a>
-            ))}
-            {data.total > 30 && (
-              <div className="line padded">
-                <button
-                  disabled={!offset}
-                  onClick={() => setOffset(offset - 30)}
-                >
-                  Назад
-                </button>
-                {offset + 1}–{offset + data.items.length} из {data.total}
-                <button
-                  disabled={offset + 30 >= data.total}
-                  onClick={() => setOffset(offset + 30)}
-                >
-                  Далее
-                </button>
-              </div>
-            )}
-          </>
-        )}
-      </div>
-    </>
   )
 }
 function Picker({
@@ -403,6 +310,7 @@ function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () 
     working(true)
     try {
       const draft = {
+        extra: extraFields(d),
         client_id: client.client_id,
         new_guarantors: fresh.map((i) => ({
           first_name: field(d, 'first_name' + i),
@@ -478,12 +386,16 @@ function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () 
           )}
         </div>
       )}
-      <div hidden={adding}>
-        {back}
-        <Title actions={draft.notice}>
-          {review ? 'Проверка рассрочки' : 'Новая рассрочка'}
-          {numbering && <span title="Номер присваивается при сохранении"> №{numbering.current + 1}</span>}
-        </Title>
+      <div hidden={adding} className={review ? undefined : 'sale-create'}>
+        <div className="sale-heading">
+          <a className="sale-return" href="#sales" aria-label="Все рассрочки" title="Все рассрочки">
+            <ArrowLeft />
+          </a>
+          <Title actions={draft.notice}>
+            {review ? 'Проверка рассрочки' : 'Новая рассрочка'}
+            {numbering && <span title="Номер присваивается при сохранении"> №{numbering.current + 1}</span>}
+          </Title>
+        </div>
         <div hidden={!!review}>
           <form {...draft.formProps} onSubmit={preview}>
             <fieldset disabled={busy}>
@@ -640,22 +552,24 @@ function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () 
                     )}
                   </div>
                 ))}
-                {rows.length < 100 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const id = Math.max(...rows) + 1
-                      setPrices({ ...prices, [id]: emptyPrice })
-                      setRows([...rows, id])
-                    }}
-                  >
-                    <Plus />
-                    Добавить товар
-                  </button>
-                )}
-                <div className="sale-line">
-                  <span>Итого за товары</span>
-                  <b>{money(total)}</b>
+                <div className="sale-products-footer">
+                  {rows.length < 100 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const id = Math.max(...rows) + 1
+                        setPrices({ ...prices, [id]: emptyPrice })
+                        setRows([...rows, id])
+                      }}
+                    >
+                      <Plus />
+                      Добавить товар
+                    </button>
+                  )}
+                  <div className="sale-total">
+                    <span>Итого за товары</span>
+                    <b>{money(total)}</b>
+                  </div>
                 </div>
               </section>
               <section className="card padded">
@@ -679,13 +593,23 @@ function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () 
                       onEdit={value => setDeposit({ source: 'amount', value })}
                     />
                   </label>
-                  <label className="deposit-percent">
+                  <label>
                     Первоначальный взнос, %
                     <RublesInput
                       name="initial_percent"
                       value={initial.percent}
                       placeholder="0"
                       onEdit={value => setDeposit({ source: 'percent', value })}
+                    />
+                  </label>
+                  <label>
+                    Начало выплат
+                    <DateInput
+                      key={signed}
+                      min={signed ? new Date(Date.parse(signed) + 86400000).toISOString().slice(0, 10) : undefined}
+                      defaultValue={nextMonth(signed || today())}
+                      name="first"
+                      required
                     />
                   </label>
                   <label>
@@ -699,19 +623,10 @@ function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () 
                       required
                     />
                   </label>
-                  <label>
-                    Начало выплат
-                    <DateInput
-                      key={signed}
-                      min={signed ? new Date(Date.parse(signed) + 86400000).toISOString().slice(0, 10) : undefined}
-                      defaultValue={nextMonth(signed || today())}
-                      name="first"
-                      required
-                    />
-                  </label>
+                  <button className="primary">Рассчитать график <ChevronRight /></button>
                 </div>
               </section>
-              <button className="primary">Рассчитать график</button>
+              <Page route="contract.create.fields" data={{ signed, total }} />
             </fieldset>
           </form>
         </div>
@@ -792,7 +707,6 @@ function Overview({
           <h2>График платежей</h2>
           {t.months} мес.
         </div>
-        {t.initial > 0 && <small>Первоначальный взнос нужно зарегистрировать отдельно при получении денег.</small>}
         {p.lines.map((l) => (
           <div className="sale-line" key={l.num}>
             <span>
@@ -809,10 +723,37 @@ function Overview({
     </>
   )
 }
-function Details({ id }: { id: string }) {
-  const { revision, reload, can, user } = useWorkspace()
+const panels = [
+  ['Клиент', UserRound], ['Платежи', Wallet], ['Товары', Package], ['Поручители', ShieldCheck],
+] as const
+
+function Details({ id, query }: { id: string; query: URLSearchParams }) {
+  const { revision, reload, can, user, plugins } = useWorkspace()
+  const tabs = plugins.flatMap(p => p.layers ?? []).filter(l => l.tab)
+    .sort((a, b) => a.order - b.order || a.route.localeCompare(b.route))
+  const [selected, setPanel] = useState('Клиент')
+  const custom = tabs.find(l => l.route === selected)
+  const panel = custom || panels.some(([label]) => label === selected) ? selected : 'Клиент'
+  const staff = useData<{items: {platform_user_id?: string; full_name: string}[]}>(
+    can('employees.read') ? '/employees' : null, revision,
+  )
   const path = '/sales/' + encodeURIComponent(id)
-  const { data: s, error } = useData<Contract>(path, revision)
+  const terminated = query.get('filter') === 'terminated'
+  const { data: s, error } = useData<Contract>(path + (terminated ? '?filter=terminated' : ''), revision)
+  const returnTo = '#sales/list?' + query
+  async function terminate() {
+    if (!s || busy || !window.confirm('Расторгнуть договор №' + s.number + ' с клиентом ' + s.customer +
+      '? Договор и все его оплаты будут исключены из расчётов. Отменить расторжение нельзя.')) return
+    set(true)
+    fail('')
+    try {
+      await api(path + '/terminate', {})
+      location.replace('#sales/list?filter=terminated')
+    } catch (e) {
+      fail(message(e))
+      set(false)
+    }
+  }
   const [issue, fail] = useState(''),
     [busy, set] = useState(false)
   const [key, setKey] = useState(() => crypto.randomUUID())
@@ -821,13 +762,19 @@ function Details({ id }: { id: string }) {
     if (!s || busy) return
     const form = e.currentTarget
     const d = new FormData(form)
+    if (!field(d, 'method')) {
+      form.querySelector<HTMLButtonElement>('.method-trigger')?.click()
+      return
+    }
     set(true)
     fail('')
     try {
       const amount = rubles(field(d, 'amount'))
       if (amount <= 0 || amount > s.balance)
         throw Error('Введите сумму больше нуля и не больше остатка долга')
-      await api(path + '/payments', { amount, paid_on: field(d, 'paid_on') }, 'POST', key)
+      await api(path + '/payments', {
+        extra: extraFields(d), amount, paid_on: field(d, 'paid_on'), method: field(d, 'method'), note: field(d, 'note'),
+      }, 'POST', key)
       form.reset()
       setKey(crypto.randomUUID())
       reload()
@@ -837,64 +784,86 @@ function Details({ id }: { id: string }) {
       set(false)
     }
   }
-  const actor = (id: string) => (id === user.user_id ? 'вы' : id)
+  const actor = (id: string) => staff.data?.items.find(e => e.platform_user_id === id)?.full_name
+    || (id === user.user_id ? 'Вы' : 'Сотрудник')
+  if (!s) return <><a className="back" href={returnTo}><ArrowLeft />К списку рассрочек</a><Wait error={error} /></>
+  const rows = scheduleRows(s, today())
+  const days = rows.find(row => row.days > 0)?.days ?? 0
+  const status = terminated ? 'Расторгнут' : !s.balance ? 'Закрыт' : s.overdue ? 'Просрочен' : 'Активный'
   return (
-    <>
-      {back}
-      {!s ? (
-        <Wait error={error} />
-      ) : (
-        <>
-          <Title>Рассрочка № {s.number}</Title>
-          <section className="card padded">
-            <h2>{s.customer} · от {date(s.signed)}</h2>
-            <small>
-              Договор создан {new Date(s.created_at).toLocaleString('ru-RU', {
-                timeZone: 'Europe/Moscow',
-              })} МСК · Оформил — {actor(s.author)}
-            </small>
-            <div className="sale-line">
-              <span>Оплачено {money(s.paid)} из {money(s.total)}</span>
-              <b>{s.balance ? 'Остаток долга ' + money(s.balance) : 'Погашено'}</b>
-            </div>
-            {s.balance > 0 && can('sales.pay') && (
-              <form onSubmit={pay}>
-                <fieldset disabled={busy}>
-                  <div className="fields">
-                    <label>
-                      Дата оплаты
-                      <DateInput name="paid_on" required min={s.signed}
-                        max={today()} defaultValue={today()} />
-                    </label>
-                    <label>
-                      Сумма, ₽
-                      <RublesInput name="amount" placeholder="0,00" />
-                    </label>
-                  </div>
-                  <button className="primary">Зарегистрировать оплату</button>
-                </fieldset>
-                {issue && <p role="alert">{issue}</p>}
-              </form>
-            )}
-            <h3>История оплат</h3>
-            {!s.payments.length && <span>Оплат пока нет</span>}
-            {s.payments.map((payment) => (
-              <div className="sale-line" key={payment.recorded_at}>
-                <span>
-                  {date(payment.paid_on)}
-                  <small> · Внёс запись — {actor(payment.author)}</small>
-                </span>
-                <b>{money(payment.amount)}</b>
-              </div>
-            ))}
-          </section>
-          <Overview
-            terms={s}
-            plan={s}
-            names={s.guarantors.map((g) => g.name)}
-          />
-        </>
-      )}
-    </>
+    <Page route="contract" data={s}>
+    <div className="deal">
+      <a className="back" href={returnTo}><ArrowLeft />К списку рассрочек</a>
+      <Title actions={<Page route="contract.actions" data={s}>{!terminated && <>
+        <Favorite sale={s} updated={reload} />
+        {can('sales.terminate') && (
+          <button className="danger" disabled={busy} onClick={terminate}>Расторгнуть договор</button>
+        )}
+      </>}</Page>}>Договор №{s.number}</Title>
+      <Page route="contract.summary" data={s}>
+      <section className="card padded deal-summary">
+        <div className="line">
+          <h2>{s.customer}</h2>
+          <span className={'contract-status' + (s.overdue ? ' late' : '')}>{status}</span>
+        </div>
+        <div className="deal-numbers">
+          <div><small>Дата договора</small>{date(s.signed)}</div>
+          <div><small>Срок</small>{s.months} мес.</div>
+          <div><small>Сумма</small>{money(s.total)}</div>
+          <div><small>Аванс</small>{money(s.initial)}</div>
+          {!terminated && <div><small>Остаток</small>{money(s.balance)}</div>}
+          {s.overdue > 0 && <div className="late"><small>Просрочка · {days} дн.</small>{money(s.overdue)}</div>}
+        </div>
+        <small>Создан {new Date(s.created_at).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' })} МСК · Оформил — {actor(s.author)}</small>
+        {s.terminated_at && <p>Договор расторгнут {terminationDate(s.terminated_at)} · {actor(s.terminated_by!)}. Договор и оплаты исключены из расчётов.</p>}
+      </section>
+      </Page>
+      <div className="deal-tabs" role="group" aria-label="Разделы договора">
+        {panels.map(([label, Icon]) => (
+          <button key={label} aria-pressed={panel === label} onClick={() => setPanel(label)}>
+            <Icon />{label}
+          </button>
+        ))}
+        {tabs.map(({ route, tab }) => (
+          <button key={route} aria-pressed={panel === route} onClick={() => setPanel(route)}>{tab}</button>
+        ))}
+      </div>
+      {custom && <Page route={custom.route} data={s} />}
+      {issue && <p role="alert">{issue}</p>}
+      {panel === 'Клиент' && <>
+        <ContractPerson id={s.person_id} name={s.customer} client locked={terminated} />
+        <Related sale={s} />
+      </>}
+      {panel === 'Поручители' && (s.guarantors.length
+        ? s.guarantors.map(g => <ContractPerson key={g.person_id} id={g.person_id} name={g.name} />)
+        : <div className="card padded">Поручителей нет</div>)}
+      {panel === 'Товары' && <Page route="contract.goods" data={s}><Goods sale={s} /></Page>}
+      <div hidden={panel !== 'Платежи'}>
+        <Page route="contract.payments" data={s}>
+        <section className="card padded">
+          <div className="line">
+            <h2>Платежи</h2>
+            <span>Аванс {money(Math.min(s.paid, s.initial))}</span>
+          </div>
+          {!terminated && s.balance > 0 && can('sales.pay') && (
+            <form onSubmit={pay}>
+              <fieldset disabled={busy} className="deal-payment">
+                <label>Дата оплаты
+                  <DateInput name="paid_on" required min={s.signed} defaultValue={today()} />
+                </label>
+                <label>Сумма, ₽<RublesInput name="amount" placeholder="0,00" /></label>
+                <PaymentMethod key={key} />
+                <Page route="payment.fields" data={s} />
+                <label>Заметка<input name="note" maxLength={1000} placeholder="Необязательно" /></label>
+                <button className="primary">Зарегистрировать оплату</button>
+              </fieldset>
+            </form>
+          )}
+        </section>
+        <PaymentTables sale={s} rows={rows} actor={actor} />
+        </Page>
+      </div>
+    </div>
+    </Page>
   )
 }

@@ -46,6 +46,7 @@ type Context struct {
 	RegisterWorker       func(Worker) error
 	RegisterCommand      func(Command) error
 	DeclareHook          func(string) error
+	HasHooks             func(operation string) bool
 	DeclareOperation     func(name, permission string) error
 	Execute              Execute
 	RegisterHook         func(Hook) error

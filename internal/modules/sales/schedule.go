@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 	"time"
+	"waypay_dedicated/sdk"
 
 	"waypay_dedicated/internal/modules/people"
 )
@@ -35,7 +36,8 @@ type plan struct {
 	Lines []line `json:"lines"`
 }
 type sale struct {
-	Client string `json:"client_id"`
+	Extra  sdk.ExtraFields `json:"extra,omitempty"`
+	Client string          `json:"client_id"`
 
 	Items      []item            `json:"items"`
 	New        []people.Identity `json:"new_guarantors"`

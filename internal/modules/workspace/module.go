@@ -49,6 +49,7 @@ func (m *module) Register(c *sdk.Context) error {
 	for _, route := range []sdk.Route{
 		{Method: "GET", Path: "/workspace/plugins", Handler: m.list},
 		{Method: "GET", Path: "/workspace/plugins/{id}/{sha}", Handler: m.load},
+		{Method: "POST", Path: "/workspace/plugins/{id}/{sha}/rpc/{method}", Handler: m.load},
 		{Method: "PUT", Path: "/workspace/plugins/{id}", RequiredPerm: rbac.ManageExtensions, Handler: m.save},
 	} {
 		if err := c.RegisterRoute(route); err != nil {
@@ -123,6 +124,15 @@ func (m *module) load(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	method := r.PathValue("method")
+	if r.Method == http.MethodPost {
+		perm, declared := p.Manifest.UI.RPC[method]
+		attrs := sdk.Attributes{Resource: map[string]string{"module": id, "method": method}}
+		if !declared || !m.authorize(r.Context(), sdk.Policy{Rules: []string{perm}}, attrs) {
+			httpapi.WriteError(w, 403, "Нет доступа к методу расширения")
+			return
+		}
+	}
 	var enabled bool
 	if err := m.db.QueryRowContext(r.Context(), `SELECT coalesce((SELECT enabled FROM workspace_plugins WHERE module=$1),true)`, id).Scan(&enabled); err != nil {
 		httpapi.WriteError(w, 503, "Ошибка настроек")
@@ -130,6 +140,21 @@ func (m *module) load(w http.ResponseWriter, r *http.Request) {
 	}
 	if !enabled {
 		http.NotFound(w, r)
+		return
+	}
+	if r.Method == http.MethodPost {
+		var body json.RawMessage
+		if httpapi.DecodeJSON(w, r, &body) != nil {
+			httpapi.WriteError(w, 400, "Некорректный запрос")
+			return
+		}
+		actor := r.Context().Value(rbac.UserKey).(rbac.User)
+		result, err := p.CallRPC(r.Context(), sdk.RPCRequest{Actor: actor.ID, Method: method, Body: body, RequestKey: r.Header.Get("Idempotency-Key")})
+		if err != nil {
+			httpapi.WriteError(w, 502, "Ошибка вызова расширения")
+			return
+		}
+		httpapi.WriteJSON(w, 200, result)
 		return
 	}
 	httpapi.WriteJSON(w, 200, map[string]string{"js": p.UIAssets["ui/index.js"], "css": p.UIAssets["ui/style.css"]})

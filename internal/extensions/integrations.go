@@ -21,6 +21,7 @@ import (
 )
 
 type Integration struct {
+	RPCURL              string `json:"rpc_url,omitempty"`
 	ReadyURL            string `json:"ready_url,omitempty"`
 	processToken        string
 	HookURL             string                             `json:"hook_url,omitempty"`
@@ -60,9 +61,20 @@ func PrepareIntegrations(packages []Package, policy map[string]Integration) ([]s
 		Approvals: make(map[sdk.MigrationID]migrator.MigrationApproval),
 		Grants:    make(map[string][]migrator.SQLGrant),
 	}
-	for _, pkg := range packages {
+	for i := range packages {
+		pkg := &packages[i]
 		id := pkg.Manifest.ID
 		settings := policy[id]
+		if pkg.Manifest.UI != nil && len(pkg.Manifest.UI.RPC) > 0 {
+			cb, err := newCallback(settings.RPCURL, settings.BackgroundTokenFile, 10*time.Second)
+			if err != nil {
+				return nil, nil, access, fmt.Errorf("extension %s rpc_url: %w", id, err)
+			}
+			if settings.processToken != "" {
+				cb.token = settings.processToken
+			}
+			pkg.rpc = cb
+		}
 		module, err := makeExternalModule(pkg.Manifest, settings)
 		if err != nil {
 			return nil, nil, migrator.ExtensionAccess{}, fmt.Errorf("extension %s: %w", id, err)
@@ -282,4 +294,27 @@ func (c *callback) post(ctx context.Context, data []byte, headers map[string]str
 		request.Header.Set("Authorization", "Bearer "+c.token)
 	}
 	return c.client.Do(request)
+}
+
+func (p Package) CallRPC(ctx context.Context, req sdk.RPCRequest) (json.RawMessage, error) {
+	if p.rpc == nil || p.Manifest.UI == nil || p.Manifest.UI.RPC[req.Method] == "" || req.Actor == "" {
+		return nil, fmt.Errorf("RPC unavailable")
+	}
+	data, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := p.rpc.post(ctx, data, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("RPC returned HTTP %d", resp.StatusCode)
+	}
+	raw, err := readLimited(resp.Body, 1<<20)
+	if err != nil || !json.Valid(raw) {
+		return nil, fmt.Errorf("invalid RPC response")
+	}
+	return raw, nil
 }

@@ -211,6 +211,7 @@ function Shell({ user }: { user: User }) {
                 <span>{title}</span>
               </a>
             ))}
+            <Page route="sidebar.items" data={{ hash }} />
           </nav>
           <div className="profile">
             {user.owner ? 'Владелец' : 'Сотрудник'}
@@ -260,11 +261,11 @@ function Shell({ user }: { user: User }) {
             </footer>
           </Page>
         )}
-        {current.id === 'settings' && <Settings />}
-        {current.id === 'sales' && <Sales path={hash.slice(6)} />}
-        {current.id === 'clients' && <Clients id={hash.split('/')[1] || ''} />}
+        {current.id === 'settings' && <Page route="settings" data={{ hash }}><Settings /></Page>}
+        {current.id === 'sales' && <Page route="sales" data={{ hash }}><Sales path={hash.slice(6)} /></Page>}
+        {current.id === 'clients' && <Page route="clients" data={{ hash }}><Clients id={hash.split('/')[1] || ''} /></Page>}
         {current.id === 'employees' && <Employees />}
-        {current.id === 'plugins' && <Plugins error={plugins.error} />}
+        {current.id === 'plugins' && <Page route="plugins" data={{ hash }}><Plugins error={plugins.error} /></Page>}
         {extension && <Slots list={[extension]} slot="page" />}
       </main>
       {modal && <Dialog action={modal} close={() => open(undefined)} />}

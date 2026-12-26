@@ -1,3 +1,6 @@
+import { Page } from './Parts'
+import type { Contract } from './Sales'
+import type { Person } from './Clients'
 import * as React from 'react'
 import { useEffect, useState, type ComponentType } from 'react'
 import { api, message } from './api'
@@ -9,24 +12,58 @@ export type Plugin = {
   hooks?: { point: string; order: number }[]
   enabled: boolean
   settings: Record<string, string>
-  ui: { title: string; permission: string; settings?: Record<string, string> }
+  ui: { api: 1 | 2; rpc?: Record<string, string>; title: string; permission: string; settings?: Record<string, string> }
 }
 export type WidgetProps = { data?: unknown }
 export type Slot = 'overview' | 'page'
 type Cleanup = () => void
+export type Points = {
+  'contract.card': import('./Contracts').Summary
+  settings: { hash: string }
+  sales: { hash: string }
+  clients: { hash: string }
+  plugins: { hash: string }
+  'sidebar.items': { hash: string }
+  contract: Contract
+  'contract.actions': Contract
+  'contract.summary': Contract
+  'contract.goods': Contract
+  'contract.payments': Contract
+  'payment.fields': Contract
+  client: Person
+  'client.actions': Person
+  'client.fields': Person | undefined
+  'contract.create.fields': { signed: string; total: number }
+}
+export type LayerProps<T = unknown> = React.PropsWithChildren<{
+  data: T
+  route: string
+  api: typeof api
+  reload: () => void
+  can: (permission: string) => boolean
+  money: (amount: number) => string
+  date: (value: string) => string
+}>
 type Mode = 'before' | 'after' | 'wrap' | 'replace'
 export type Layer = {
   route: string
   mode: Mode
-  render: ComponentType<React.PropsWithChildren>
+  render: ComponentType<LayerProps>
+  tab?: string
   order: number
 }
-type ExtensionContext = {
+export type ExtensionContext = {
+  apiVersion: 1 | 2
+  call: <T = unknown>(module: string, method: string, body?: object, key?: string) => Promise<T>
+  field: (name: string) => string
+  Point: typeof Page
+  rpc: <T = unknown>(method: string, body?: object, key?: string) => Promise<T>
+  contractTab: (id: string, title: string, render: ComponentType<LayerProps<Contract>>, order?: number) => void
   api: typeof api
-  page: (
-    route: string,
+  page: <K extends string>(
+    route: K,
     mode: Mode,
-    render: Layer['render'],
+    render: ComponentType<LayerProps<K extends keyof Points ? Points[K] : unknown>>,
     order?: number,
   ) => void
   id: string
@@ -63,6 +100,7 @@ export type Loaded = {
 }
 async function load(
   p: Plugin,
+  registry: Plugin[],
   cleanup: Set<() => void>,
   alive: () => boolean,
 ): Promise<Loaded> {
@@ -83,6 +121,27 @@ async function load(
     mount.dataset.extension = p.id
     cleanup.add(abort)
     const context: ExtensionContext = {
+      apiVersion: p.ui.api,
+      field(name) {
+        if (!/^[a-z][a-z0-9_-]*$/.test(name)) throw Error('Некорректное имя поля')
+        return 'wp:' + p.id + ':' + name
+      },
+      Point: Page,
+      rpc(method, body = {}, key) {
+        return context.call(p.id, method, body, key)
+      },
+      call(module, method, body = {}, key) {
+        const target = registry.find(item => item.id === module && item.enabled)
+        if (!target?.ui.rpc || !Object.hasOwn(target.ui.rpc, method) || controller.signal.aborted)
+          return Promise.reject(Error('Метод расширения недоступен'))
+        return api('/workspace/plugins/' + target.id + '/' + target.sha256 + '/rpc/' + method, body, 'POST', key)
+      },
+      contractTab(id, title, render, order = 0) {
+        if (!/^[a-z][a-z0-9_-]*$/.test(id) || !title.trim())
+          throw Error('Некорректная вкладка договора')
+        context.page('contract.tab.' + p.id + '.' + id, 'after', render as Layer['render'], order)
+        layers[layers.length - 1]!.tab = title
+      },
       id: p.id,
       version: p.version,
       React,
@@ -102,14 +161,14 @@ async function load(
       api,
       page(route, mode, render, order = 0) {
         if (
-          !/^[a-z][a-z0-9_-]*$/.test(route) ||
+          !/^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)*$/.test(route) ||
           !['before', 'after', 'wrap', 'replace'].includes(mode) ||
           !Number.isSafeInteger(order) ||
           typeof render !== 'function' ||
           layers.some((l) => l.route === route && l.mode === mode)
         )
           throw Error('Неверная или повторная регистрация страницы')
-        layers.push({ route, mode, render, order })
+        layers.push({ route, mode, render: render as Layer['render'], order })
       },
       register(slot, render) {
         if (
@@ -193,7 +252,7 @@ export function useExtensions(revision: number) {
         if (snapshot === current) return
         reset()
         const list = await Promise.all(
-          items.map((p) => load(p, cleanup, () => active)),
+          items.map((p) => load(p, items, cleanup, () => active)),
         )
         if (active) {
           snapshot = list.some((entry) => entry.error) ? '' : current

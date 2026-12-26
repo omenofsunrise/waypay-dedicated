@@ -49,9 +49,9 @@ export function Page({
 }: {
   route: string
   data: unknown
-  children: ReactNode
+  children?: ReactNode
 }) {
-  const { plugins, reload, open } = useWorkspace()
+  const { plugins, reload, open, can } = useWorkspace()
   const layers = plugins
     .flatMap((p) =>
       (p.layers || [])
@@ -59,14 +59,14 @@ export function Page({
         .map((l) => ({
           ...l,
           id: p.plugin.id,
-          key: p.plugin.sha256 + JSON.stringify(p.plugin.settings) + l.mode,
+          key: route + p.plugin.sha256 + JSON.stringify(p.plugin.settings) + l.mode,
         })),
     )
     .sort(
       (a, b) => a.order - b.order || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
     )
   const forMode = (mode: Layer['mode']) => layers.filter((l) => l.mode === mode)
-  const props = { data, route, api, money, date, reload, open }
+  const props = { data, route, api, money, date, reload, open, can }
   function render(
     { render: View, key }: (typeof layers)[number],
     nested?: ReactNode,
