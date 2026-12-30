@@ -1,3 +1,6 @@
+import { Comments } from './Comments'
+import { usePagedApi, type ListPage } from './InfiniteList'
+import { NameInput } from './NameInput'
 import { PaymentMethod } from './PaymentMethod'
 import { ContractPerson } from './ContractPeople'
 import { PaymentTables, Goods, Related } from './ContractPanels'
@@ -6,13 +9,13 @@ import { Register, Favorite, type Summary } from './Contracts'
 import { numberingPath, type Numbering } from './Settings'
 import { DateInput } from './DateInput'
 import { useRef, useState, type FormEvent } from 'react'
-import { ArrowLeft, FileX2, Plus, X, ChevronRight, UserRound, Wallet, Package, ShieldCheck } from 'lucide-react'
+import { Search, ArrowLeftRight, ArrowLeft, MessageSquareText, FileX2, Plus, X, ChevronDown, ChevronRight, UserRound, Wallet, Package, ShieldCheck } from 'lucide-react'
 import { api, date, terminationDate, money, useData, message, field } from './api'
 import { useWorkspace } from './model'
 import { extraFields } from './extra-fields'
 import { Wait, Title, Page } from './Parts'
-import { formatPhone } from './client-input'
-import { ClientEditor } from './Clients'
+import { ClientInfo, PersonSummary } from './ClientInfo'
+import { ClientEditor, type Person } from './Clients'
 import { useDraft, useDraftForm } from './drafts'
 import { rubles } from './rubles'
 import { RublesInput } from './RublesInput'
@@ -20,12 +23,6 @@ import { calculateDeposit, calculatePrice, emptyPrice, type Deposit, type Price,
 import './sales.css'
 import './deal.css'
 
-type Person = {
-  id: string
-  client_id: string | null
-  full_name: string
-  contacts: { kind: string; value: string }[]
-}
 type Item = { name: string; quantity: number; buy: number; sell: number }
 type Terms = {
   signed: string
@@ -57,9 +54,12 @@ export type Contract = Summary &
   Terms & {
     extra: Record<string, string>
     person_id: string
+    related_total: number
+    payments_total: number
     related: Pick<Summary, 'id' | 'signed' | 'number' | 'balance' | 'overdue'>[]
     lines: { num: number; due: string; original_due?: string; covered?: number; original_amount?: number; amount: number; note: string }[]
-    adjustments?: { num: number; delta: number; reason: string; actor: string; changed_at: string; module: string }[]
+    adjustments_total: number
+    adjustments: { id: string; num: number; delta: number; reason: string; actor: string; changed_at: string; module: string }[]
     payments: { id: string; account: string; reversed?: { date: string; memo: string; author: string }; extra: Record<string, string>; method: string; method_label?: string; note: string; is_initial: boolean; paid_on: string; amount: number; author: string; recorded_at: string }[]
     guarantors: { person_id: string; name: string }[]
     author: string
@@ -79,12 +79,12 @@ export function Sales({ path }: { path: string }) {
   const create = can('sales.create') && can('people.read')
   return (
     <div className="sales">
-      {page === 'new' || page === 'new/client' ? (
+      {page === 'new' || page === 'new/client' || page === 'new/guarantor' ? (
         create ? (
           <NewSale
             key={params}
             person={q.get('person')}
-            adding={page === 'new/client'}
+            adding={page === 'new/client' ? 'client' : page === 'new/guarantor' ? 'guarantor' : false}
             draftHash={'#sales/new' + (params ? '?' + params : '')}
           />
         ) : (
@@ -98,54 +98,68 @@ export function Sales({ path }: { path: string }) {
     </div>
   )
 }
+function SelectedGuarantor({ person, remove }: {
+  person: Pick<Person, 'id' | 'full_name'>; remove: () => void
+}) {
+  const { data, error } = useData<Person>('contacts' in person ? null : '/people/' + person.id)
+  const full = 'contacts' in person ? person as Person : data
+  return <div className="selected-guarantor">
+    {full ? <ClientInfo compact customer={false} person={full} /> :
+      <span>{person.full_name}{error && <small role="alert">{error}</small>}</span>}
+    <button className="party-remove" type="button" onClick={remove}
+      title="Убрать поручителя" aria-label={'Убрать поручителя ' + person.full_name}><X /></button>
+  </div>
+}
+
 function Picker({
+  q, set, collapse,
   customer = false,
   exclude,
   pick,
 }: {
+  q: string
+  collapse?: () => void
+  set: (value: string) => void
   customer?: boolean
   exclude: string[]
   pick: (p: Person) => void
 }) {
-  const [q, set] = useState('')
-  const { data, error } = useData<{ items: Person[] }>(
-    q.trim()
-      ? (customer ? '/clients?status=active&' : '/people?') +
-          'limit=10&search=' +
-          encodeURIComponent(q.trim())
-      : null,
+  const { data, more } = usePagedApi<ListPage<Person>>(
+    q.trim() ? (customer ? '/clients?' : '/people?') +
+      'search=' + encodeURIComponent(q.trim()) : null, 0, 10,
   )
   const options = data?.items.filter((p) => !exclude.includes(p.id))
   return (
     <div className="sale-picker">
-      <input
-        aria-label={customer ? 'Поиск клиента' : 'Поиск поручителя'}
-        placeholder="Фамилия или телефон"
-        value={q}
-        onChange={(e) => set(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') e.preventDefault()
-        }}
-      />
-      {error && <p role="alert">{error}</p>}
-      {options?.length === 0 && <small>Нет подходящих записей</small>}
-      {options?.map((p) => (
-        <button
-          type="button"
-          key={p.id}
-          onClick={() => {
-            pick(p)
-            set('')
+      <div className="party-search">
+        <Search />
+        <input
+          aria-label={customer ? 'Поиск клиента' : 'Поиск поручителя'}
+          placeholder="ФИО, телефон или почта"
+          autoFocus={!!collapse}
+          autoComplete="off"
+          value={q}
+          onChange={(e) => set(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') e.preventDefault()
           }}
-        >
-          {p.full_name}{' '}
-          <small>
-            {formatPhone(
-              p.contacts.find((c) => c.kind === 'phone')?.value || '',
-            )}
-          </small>
-        </button>
-      ))}
+        />
+        {(q || collapse) && <button type="button" className="party-remove"
+          aria-label={q ? 'Очистить поиск' : 'Закрыть поиск'}
+          onClick={() => q ? set('') : collapse?.()}><X /></button>}
+      </div>
+      {q.trim() && <div className="sale-picker-results">
+        {!more && options?.length === 0 && <small>Нет подходящих записей</small>}
+        {options?.map((p) => (
+          <div className="person-result" key={p.id}>
+            <button type="button" className="person-pick" onClick={() => { pick(p); set('') }}>
+              <PersonSummary person={p} />
+            </button>
+            <ClientInfo person={p} onPick={() => { pick(p); set('') }} customer={customer} />
+          </div>
+        ))}
+        {more}
+      </div>}
     </div>
   )
 }
@@ -164,11 +178,13 @@ const integerInput = {
 
 type SaleProps = {
   person: string | null
-  adding: boolean
+  adding: false | 'client' | 'guarantor'
   draftHash: string
 }
 
 type SaleState = {
+  clientSearch?: string
+  guarantorSearch?: string
   investor?: string
   personId: string | null
   unit?: Unit
@@ -188,6 +204,8 @@ function NewSale(props: SaleProps) {
 function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () => void }) {
   const { data: numbering } = useData<Numbering>(adding ? null : numberingPath)
   const storage = useDraft<SaleState>('sale:' + (person || ''), (v) =>
+    (v.clientSearch === undefined || typeof v.clientSearch === 'string') &&
+    (v.guarantorSearch === undefined || typeof v.guarantorSearch === 'string') &&
     (v.personId === null || typeof v.personId === 'string') &&
     typeof v.signed === 'string' && (!v.signed || Number.isFinite(Date.parse(v.signed))) &&
     Array.isArray(v.rows) && v.rows.length > 0 && v.rows.length <= 100 &&
@@ -204,6 +222,8 @@ function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () 
     v.people.every(p => typeof p.id === 'string' && typeof p.full_name === 'string'),
   )
   const saved = storage.initial.data?.extra
+  const [clientSearch, searchClient] = useState(saved?.clientSearch ?? '')
+  const [guarantorSearch, searchGuarantor] = useState(saved?.guarantorSearch ?? '')
   const [openedHere, setOpenedHere] = useState(false)
   const [personId, setPersonId] = useState(saved ? saved.personId : person)
   function returnToSale() {
@@ -219,7 +239,9 @@ function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () 
   const { can } = useWorkspace()
   const [investor, choose] = useState(saved?.investor ?? '')
   const options = useData<{id: string; name: string}[]>('/sales/investor-options')
+  // Сохраняем поручителей из старых черновиков с полями внутри договора.
   const [fresh, add] = useState<number[]>(saved?.fresh ?? [])
+  const [finding, findMore] = useState(Boolean(guarantorSearch))
   const [people, setPeople] = useState<SaleState['people']>(saved?.people ?? [])
   const [rows, setRows] = useState(saved?.rows ?? [1])
   const [unit, setUnit] = useState<Unit>(saved?.unit === 'percent' ? 'percent' : 'amount')
@@ -252,7 +274,7 @@ function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () 
   const [signed, sign] = useState(() => saved?.signed ?? today())
   const draft = useDraftForm(storage, {
     personId: selected === undefined ? personId : selected?.id ?? null,
-    rows, fresh, signed, prices, unit, deposit, investor,
+    rows, fresh, signed, prices, unit, deposit, investor, clientSearch, guarantorSearch,
     people: people.map(({ id, full_name }) => ({ id, full_name })),
   }, reset, busy, !adding && !openedHere)
   async function preview(e: FormEvent<HTMLFormElement>) {
@@ -330,23 +352,34 @@ function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () 
           <button type="button" className="back" onClick={returnToSale}>
             <ArrowLeft /> К рассрочке
           </button>
-          {can('people.manage') ? (
+          {adding === 'guarantor' && people.length + fresh.length >= 20 ? (
+            <Wait error="Можно добавить до 20 поручителей" />
+          ) : can('people.manage') ? (
             <ClientEditor
+              key={adding}
+              kind={adding}
               notifyRestore={!openedHere}
               cancel={returnToSale}
-              onCreated={(id) => {
-                setPersonId(id)
-                select(undefined)
+              onCreated={(id, full_name) => {
+                if (adding === 'guarantor') {
+                  searchGuarantor('')
+                  findMore(false)
+                  setPeople(existing => [...existing, { id, full_name }])
+                } else {
+                  searchClient('')
+                  setPersonId(id)
+                  select(undefined)
+                }
                 fail('')
                 returnToSale()
               }}
             />
           ) : (
-            <Wait error="Нет прав для добавления клиента" />
+            <Wait error={adding === 'guarantor' ? 'Нет прав для добавления поручителя' : 'Нет прав для добавления клиента'} />
           )}
         </div>
       )}
-      <div hidden={adding} className={review ? undefined : 'sale-create'}>
+      <div hidden={!!adding} className={review ? undefined : 'sale-create'}>
         <div className="sale-heading">
           <a className="sale-return" href="#sales" aria-label="Все рассрочки" title="Все рассрочки">
             <ArrowLeft />
@@ -363,25 +396,22 @@ function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () 
                 <div className="sale-party">
                   <div className="line">
                     <h2>Клиент</h2>
-                    {!client && can('people.manage') && (
+                    {client ? <button className="party-link" type="button" onClick={() => select(null)}>
+                      <ArrowLeftRight /> Заменить
+                    </button> : can('people.manage') && (
                       <a
                         href={draftHash.replace('#sales/new', '#sales/new/client')}
                         onClick={() => setOpenedHere(true)}
                       >
-                        Добавить клиента
+                        <Plus /> Создать клиента
                       </a>
                     )}
                   </div>
                   {client ? (
-                    <div className="line">
-                      <b>{client.full_name}</b>
-                      <button type="button" onClick={() => select(null)}>
-                        Изменить
-                      </button>
-                    </div>
+                    <ClientInfo compact person={client} />
                   ) : (
                     <Picker
-                      customer
+                      customer q={clientSearch} set={searchClient}
                       exclude={people.map((p) => p.id)}
                       pick={select}
                     />
@@ -394,46 +424,55 @@ function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () 
                   <div className="line">
                     <h2>Поручители</h2>
                     {can('people.manage') && people.length + fresh.length < 20 && (
-                      <button
-                        type="button"
-                        className="sale-add"
-                        onClick={() => add([...fresh, Math.max(0, ...fresh) + 1])}
+                      <a
+                        href={draftHash.replace('#sales/new', '#sales/new/guarantor')}
+                        onClick={() => setOpenedHere(true)}
                       >
-                        <Plus size={16} /> Новый поручитель
-                      </button>
+                        <Plus /> Создать поручителя
+                      </a>
                     )}
                   </div>
+                  {people.map(p => <SelectedGuarantor key={p.id} person={p}
+                    remove={() => setPeople(people.filter(v => v !== p))} />)}
                   {people.length + fresh.length < 20 && (
-                    <Picker
+                    people.length && !finding ? (
+                      <button type="button" className="party-link" onClick={() => findMore(true)}>
+                        <Search /> Ещё поручитель
+                      </button>
+                    ) : <Picker
+                      q={guarantorSearch} set={searchGuarantor}
+                      collapse={people.length ? () => findMore(false) : undefined}
                       exclude={[client?.id || '', ...people.map((p) => p.id)]}
-                      pick={(p) => setPeople([...people, p])}
+                      pick={p => { setPeople([...people, p]); findMore(false) }}
                     />
                   )}
-                  {people.map((p) => (
-                    <div className="line" key={p.id}>
-                      {p.full_name}
-                      <button
-                        type="button"
-                        onClick={() => setPeople(people.filter((v) => v !== p))}
-                      >
-                        Убрать
-                      </button>
-                    </div>
-                  ))}
+                </div>
+                <div className="sale-party sale-investor">
+                  <div className="line">
+                    <h2 id="sale-investor-title">Инвестор</h2>
+                  </div>
+                  <div className="sale-investor-select">
+                    <select aria-labelledby="sale-investor-title" required value={investor} onChange={e => choose(e.target.value)}>
+                      <option value="" disabled>Выберите инвестора</option>
+                      {options.data?.map(i => <option key={i.id} value={i.id}>{i.name}</option>)}
+                    </select>
+                    <ChevronDown aria-hidden="true" />
+                  </div>
+                  {options.error && <small role="alert">{options.error}</small>}
                 </div>
                 {fresh.map((i) => (
                   <div className="fields" key={i}>
                     <label>
                       Фамилия
-                      <input name={'last_name' + i} required />
+                      <NameInput name="last_name" suffix={i} />
                     </label>
                     <label>
                       Имя
-                      <input name={'first_name' + i} required />
+                      <NameInput name="first_name" suffix={i} />
                     </label>
                     <label>
                       Отчество
-                      <input name={'middle_name' + i} />
+                      <NameInput name="middle_name" suffix={i} />
                     </label>
                     <label>
                       Телефон
@@ -595,15 +634,6 @@ function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () 
                   </Page>
                   <button className="primary">Рассчитать график <ChevronRight /></button>
                 </div>
-                <div className="advance-choice">
-                  <label>Инвестор
-                    <select required value={investor} onChange={e => choose(e.target.value)}>
-                      <option value="" disabled>Выберите инвестора</option>
-                      {options.data?.map(i => <option key={i.id} value={i.id}>{i.name}</option>)}
-                    </select>
-                  </label>
-                  {options.error && <small role="alert">{options.error}</small>}
-                </div>
               </section>
               <Page route="contract.create.fields" data={{ signed, total }} />
             </fieldset>
@@ -612,6 +642,10 @@ function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () 
         {review && (
           <>
             {review.plan.quote && <p role="status">Расширение изменило условия. Проверьте цены и график перед подтверждением.</p>}
+            {client && <div className="line card padded">
+              <PersonSummary person={client} />
+              <ClientInfo person={client} />
+            </div>}
             <Overview
               terms={review.plan.conditions ?? review.draft}
               plan={review.plan}
@@ -706,14 +740,14 @@ function Overview({
   )
 }
 const panels = [
-  ['Клиент', UserRound], ['Платежи', Wallet], ['Товары', Package], ['Поручители', ShieldCheck],
+  ['Клиент', UserRound], ['Платежи', Wallet], ['Товары', Package], ['Поручители', ShieldCheck], ['Комментарии', MessageSquareText],
 ] as const
 
 function Details({ id, query }: { id: string; query: URLSearchParams }) {
-  const { revision, reload, can, user, plugins } = useWorkspace()
+  const { revision, reload, can, user, plugins, returnList } = useWorkspace()
   const tabs = plugins.flatMap(p => p.layers ?? []).filter(l => l.tab)
     .sort((a, b) => a.order - b.order || a.route.localeCompare(b.route))
-  const [selected, setPanel] = useState('Клиент')
+  const [selected, setPanel] = useState(query.get('panel') === 'comments' ? 'Комментарии' : query.get('panel') === 'payments' ? 'Платежи' : 'Клиент')
   const custom = tabs.find(l => l.route === selected)
   const panel = custom || panels.some(([label]) => label === selected) ? selected : 'Клиент'
   const staff = useData<{items: {platform_user_id?: string; full_name: string}[]}>(
@@ -721,8 +755,10 @@ function Details({ id, query }: { id: string; query: URLSearchParams }) {
   )
   const path = '/sales/' + encodeURIComponent(id)
   const terminated = query.get('filter') === 'terminated'
-  const { data: s, error } = useData<Contract>(path + (terminated ? '?filter=terminated' : ''), revision)
-  const returnTo = '#sales/list?' + query
+  const { data: s, error } = useData<Contract>(path + '?limit=30' + (terminated ? '&filter=terminated' : ''), revision)
+  const home = query.get('from') === 'overview'
+  const returnTo = home ? '#overview' : returnList ? '#' + returnList : '#sales/list?' + query
+  const backLabel = home ? 'На главную' : returnList?.startsWith('clients/') ? 'К карточке клиента' : returnList === 'investors' ? 'К финансам' : 'К списку рассрочек'
   const termination = useRef<HTMLDialogElement>(null)
   const [terminationError, setTerminationError] = useState('')
   async function terminate() {
@@ -772,14 +808,14 @@ function Details({ id, query }: { id: string; query: URLSearchParams }) {
   }
   const actor = (id: string) => staff.data?.items.find(e => e.platform_user_id === id)?.full_name
     || (id === user.user_id ? 'Вы' : 'Сотрудник')
-  if (!s) return <><a className="back" href={returnTo}><ArrowLeft />К списку рассрочек</a><Wait error={error} /></>
+  if (!s) return <><a className="back" href={returnTo}><ArrowLeft />{backLabel}</a><Wait error={error} /></>
   const rows = scheduleRows(s, today())
   const days = rows.find(row => row.days > 0)?.days ?? 0
   const status = terminated ? 'Расторгнут' : !s.balance ? 'Закрыт' : s.overdue ? 'Просрочен' : 'Активный'
   return (
     <Page route="contract" data={s}>
     <div className="deal">
-      <a className="back" href={returnTo}><ArrowLeft />К списку рассрочек</a>
+      <a className="back" href={returnTo}><ArrowLeft />{backLabel}</a>
       <Title actions={<Page route="contract.actions" data={s}>{!terminated && <>
         <Favorite sale={s} updated={reload} />
         {can('sales.terminate') && (
@@ -836,14 +872,16 @@ function Details({ id, query }: { id: string; query: URLSearchParams }) {
       </section>
       </Page>
       <div className="deal-tabs" role="group" aria-label="Разделы договора">
-        {panels.map(([label, Icon]) => (
-          <button key={label} aria-pressed={panel === label} onClick={() => setPanel(label)}>
-            <Icon />{label}
-          </button>
-        ))}
-        {tabs.map(({ route, tab }) => (
-          <button key={route} aria-pressed={panel === route} onClick={() => setPanel(route)}>{tab}</button>
-        ))}
+        <Page route="contract.tabs" data={{ contract: s, panel, select: setPanel }}>
+          {panels.map(([label, Icon]) => (
+            <button key={label} aria-pressed={panel === label} onClick={() => setPanel(label)}>
+              <Icon />{label}
+            </button>
+          ))}
+          {tabs.map(({ route, tab }) => (
+            <button key={route} aria-pressed={panel === route} onClick={() => setPanel(route)}>{tab}</button>
+          ))}
+        </Page>
       </div>
       {custom && <Page route={custom.route} data={s} />}
       {issue && <p role="alert">{issue}</p>}
@@ -854,6 +892,9 @@ function Details({ id, query }: { id: string; query: URLSearchParams }) {
       {panel === 'Поручители' && (s.guarantors.length
         ? s.guarantors.map(g => <ContractPerson key={g.person_id} id={g.person_id} name={g.name} />)
         : <div className="card padded">Поручителей нет</div>)}
+      <div hidden={panel !== 'Комментарии'}>
+        <Comments subject="sales" id={s.id} />
+      </div>
       {panel === 'Товары' && <Page route="contract.goods" data={s}><Goods sale={s} /></Page>}
       <div hidden={panel !== 'Платежи'}>
         <Page route="contract.payments" data={s}>

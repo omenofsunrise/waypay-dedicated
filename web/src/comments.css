@@ -1,0 +1,58 @@
+.client-activity {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 18px;
+  margin: 18px 0;
+}
+.client-activity > :only-child { grid-column: 1 / -1; }
+.client-activity > section.padded { margin: 0; }
+.client-contracts, .comment-thread { min-width: 0; overflow-wrap: anywhere; }
+.client-contracts h2, .comment-thread h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.client-contracts h2 svg, .comment-thread h2 svg { color: var(--accent); }
+.client-contracts h2 small, .comment-thread h2 small {
+  margin: 0;
+  border-radius: 20px;
+  padding: 2px 9px;
+  background: var(--soft);
+  color: var(--deep);
+}
+.client-contracts > .line { margin-bottom: 16px; }
+.client-contracts .line a { color: var(--deep); font-size: 14px; font-weight: 700; }
+.client-contract {
+  display: grid;
+  gap: 9px;
+  padding: 16px 0;
+  border-top: 1px solid var(--line);
+}
+.client-contract:last-child { padding-bottom: 0; }
+.client-contract:hover b { color: var(--accent); }
+.client-contract .line { justify-content: flex-start; }
+.client-contract .line > svg { margin-left: auto; color: var(--muted); }
+.client-contract small { margin: 0; }
+.client-contract .contract-status.late { color: #a63b1b; background: #fff0e8; }
+.client-contract .contract-status.ended { color: var(--muted); background: var(--paper); }
+.comment-thread { display: grid; gap: 16px; }
+.comment-thread form { gap: 10px; }
+.comment-thread textarea {
+  width: 100%;
+  min-width: 0;
+  resize: vertical;
+  padding: 12px 14px;
+  font: inherit;
+  color: var(--ink);
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+}
+.comment-thread article { border-top: 1px solid var(--line); padding-top: 14px; }
+.comment-thread article b { color: var(--deep); }
+.comment-thread time { color: var(--muted); font-size: 13px; }
+.comment-thread article p { white-space: pre-wrap; margin-top: 6px; }
+@media (max-width: 900px) {
+  .client-activity { grid-template-columns: minmax(0, 1fr); }
+  .client-contracts { max-height: 65dvh; overflow-y: auto; }
+}

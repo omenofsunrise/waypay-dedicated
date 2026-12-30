@@ -29,12 +29,14 @@ func (m *module) registerCash(c *sdk.Context) error {
 		handle             http.HandlerFunc
 	}{
 		{"GET", "/sales/investor-options", "sales.read", m.accounts},
+		{"GET", "/sales/overview-cash", "sales.cash", m.overviewCash},
 		{"GET", "/sales/cash", "sales.cash", m.journal},
 
 		{"POST", "/sales/cash", "sales.cash", m.movement},
 		{"POST", "/sales/cash/{id}/reverse", "sales.reverse", m.reverse},
 		{"GET", "/sales/investors", "sales.investors", m.investors},
 		{"POST", "/sales/investors", "sales.investors", m.addInvestor},
+		{"GET", "/sales/investors/{id}/shares", "sales.investors", m.shareHistory},
 		{"POST", "/sales/investors/{id}/shares", "sales.investors", m.share},
 		{"PUT", "/sales/investors/{id}/archive", "sales.investors", m.archiveInvestor},
 	} {
@@ -78,7 +80,7 @@ func (m *module) journal(w http.ResponseWriter, r *http.Request) {
  UNION ALL SELECT id,name,balance FROM sales.company_budget)a),
  'investors',coalesce((SELECT json_agg(json_build_object('id',i.id,'name',coalesce(nullif(i.nickname,''),p.full_name))) FROM sales.investors i LEFT JOIN people.cards p ON p.id=i.person_id WHERE i.archived_at IS NULL),'[]'),
  'total',(SELECT count(*) FROM entries),
- 'items',coalesce((SELECT json_agg(x ORDER BY occurred_on DESC,created_at DESC) FROM (SELECT * FROM entries ORDER BY occurred_on DESC,created_at DESC LIMIT $3 OFFSET $4)x),'[]'))`, r.URL.Query().Get("account"), r.URL.Query().Get("investor"), p.Limit, p.Offset)
+ 'items',coalesce((SELECT json_agg(x ORDER BY occurred_on DESC,created_at DESC,id DESC) FROM (SELECT * FROM entries ORDER BY occurred_on DESC,created_at DESC,id DESC LIMIT $3 OFFSET $4)x),'[]'))`, r.URL.Query().Get("account"), r.URL.Query().Get("investor"), p.Limit, p.Offset)
 }
 
 type cashInput struct {

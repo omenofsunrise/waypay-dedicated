@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/lib/pq"
+	"waypay_dedicated/internal/comments"
 	"waypay_dedicated/internal/httpapi"
 	"waypay_dedicated/internal/modules/checks"
 	"waypay_dedicated/internal/rbac"
@@ -33,6 +34,7 @@ type module struct {
 func New() sdk.Module { return &module{} }
 func (*module) Manifest() sdk.Manifest {
 	return sdk.Manifest{Name: "people", Version: "1.0.0", DependsOn: []string{"employees"}, Permissions: []sdk.Permission{
+		{Key: "people.comment", Description: "Добавление комментариев к клиентам"},
 		{Key: "people.read", Description: "Просмотр людей, контактов и клиентов"},
 		{Key: "people.manage", Description: "Изменение людей, контактов и клиентов"},
 		{Key: "documents.read", Description: "Просмотр документов и скачивание файлов"},
@@ -54,11 +56,15 @@ func (m *module) Register(c *sdk.Context) error {
 	if err := c.Migrations.Register(sdk.Migration{Version: 1, Name: "people", After: []string{"employees/2"}, UpSQL: schema}, sdk.Migration{Version: 2, Name: "employee_person", UpSQL: links}, sdk.Migration{Version: 3, Name: "extension_fields", UpSQL: extraFields}); err != nil {
 		return err
 	}
+	if err := comments.Clients(c); err != nil {
+		return err
+	}
 	for _, a := range []struct {
 		method, path, perm string
 		fn                 http.HandlerFunc
 	}{
 		{"GET", "/people", "people.read", m.list}, {"GET", "/clients", "people.read", m.list},
+		{"GET", "/clients/{id}/actions", "people.manage", m.clientActions}, {"POST", "/clients/{id}/actions", "people.manage", m.clientActions},
 		{"GET", "/people/{id}", "people.read", m.get}, {"POST", "/people", "people.manage", m.save}, {"PUT", "/people/{id}", "people.manage", m.save},
 		{"GET", "/people/{id}/documents", "documents.read", m.documents}, {"POST", "/people/{id}/documents", "documents.manage", m.upload},
 		{"PATCH", "/documents/{id}", "documents.manage", m.archive}, {"GET", "/files/{id}", "documents.read", m.download},

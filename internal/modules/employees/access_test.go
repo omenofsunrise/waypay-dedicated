@@ -132,6 +132,7 @@ func TestEmployeeAccess(t *testing.T) {
 	call("PUT", "/employees/"+membership, owner, `{"full_name":"Test","roles":["viewer"]}`, 204)
 	call("PUT", "/employees/"+membership, owner, `{"full_name":"Test","roles":["owner"]}`, 403)
 	call("GET", "/employees", employee, "", 200)
+	call("GET", "/employees?offset=1&limit=1", employee, "", 200)
 	call("PUT", "/employees/"+membership+"/rule", owner, `{"permission":"employees.read","effect":"deny"}`, 204)
 	call("GET", "/employees", employee, "", 403)
 	call("PUT", "/employees/"+membership+"/rule", owner, `{"permission":"employees.read","effect":"inherit"}`, 204)

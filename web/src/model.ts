@@ -18,6 +18,7 @@ export type Action = {
 export const Workspace = createContext<{
   user: User
   can: (key: string) => boolean
+  returnList?: string
   revision: number
   reload: () => void
   open: (action: Action) => void

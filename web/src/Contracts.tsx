@@ -1,8 +1,10 @@
+import { useSavedSearch } from './useSavedSearch'
+import { usePagedApi, type ListPage } from './InfiniteList'
 import { useState } from 'react'
 import { ArrowLeft, CalendarDays, ChevronRight, Plus, Search, Star } from 'lucide-react'
 import { api, date, terminationDate, message, money, useData } from './api'
 import { useWorkspace } from './model'
-import { Title, Wait, Page } from './Parts'
+import { Title, Page } from './Parts'
 import './contracts.css'
 
 export type Summary = {
@@ -112,21 +114,18 @@ export function Register({ query, create }: { query: URLSearchParams; create: bo
   const client = query.get('client') || ''
   const filter = tabs.find(([key]) => key === query.get('filter'))?.[0] ?? 'all'
   const favorite = filter !== 'terminated' && query.get('favorite') === 'true'
-  const [search, setSearch] = useState(query.get('search') || '')
-  const offset = Math.max(0, Number(query.get('offset')) || 0)
+  const [search, setSearch] = useSavedSearch('sales:' + client, query.get('search'))
   const stage = query.get('stage') || ''
   const stages = useData<{items: {value: string; label: string}[]}>('/sales/stages', revision)
   const params = new URLSearchParams({ client, filter, search, favorite: String(favorite), stage })
-  function link(tab: string, starred: boolean, start = 0) {
+  function link(tab: string, starred: boolean) {
     const next = new URLSearchParams(params)
+    next.delete('search')
     next.set('filter', tab)
     next.set('favorite', String(starred && tab !== 'terminated'))
-    next.set('offset', String(start))
     return '#sales/list?' + next
   }
-  const { data, error } = useData<{ items: Summary[]; total: number }>(
-    '/sales?' + params + '&offset=' + offset, revision,
-  )
+  const { data, more } = usePagedApi<ListPage<Summary>>('/sales?' + params, revision)
   return (
     <>
       {client && <a className="back" href="#sales"><ArrowLeft />Все рассрочки</a>}
@@ -159,36 +158,19 @@ export function Register({ query, create }: { query: URLSearchParams; create: bo
         <label className="contract-search">
           <Search />
           <input type="search" aria-label="Поиск рассрочек" placeholder="Клиент, товар или номер"
-            value={search} onChange={e => {
-              const value = e.target.value
-              setSearch(value)
-              if (offset) {
-                params.set('search', value)
-                location.replace(link(filter, favorite))
-              }
-            }} />
+            value={search} onChange={e => setSearch(e.target.value)} />
         </label>
       </div>
-      {!data ? <Wait error={error} /> : !data.total ? (
+      {!data ? more : !data.total ? (
         <div className="empty">Нет договоров по выбранным условиям</div>
       ) : (
         <>
           {data.items.map(s => (
             <Page key={s.id} route="contract.card" data={s}>
-            <Card sale={s} href={'#sales/' + s.id + '?' + params + '&offset=' + offset}
-              updated={() => {
-                if (favorite && offset && data.items.length === 1) location.replace(link(filter, favorite, offset - 30))
-                else reload()
-              }} />
+              <Card sale={s} href={'#sales/' + s.id + '?' + params} updated={reload} />
             </Page>
           ))}
-          {(offset > 0 || data.total > 30) && (
-            <div className="line padded">
-              <button disabled={!offset} onClick={() => location.hash = link(filter, favorite, offset - 30)}>Назад</button>
-              {offset + 1}–{offset + data.items.length} из {data.total}
-              <button disabled={offset + 30 >= data.total} onClick={() => location.hash = link(filter, favorite, offset + 30)}>Далее</button>
-            </div>
-          )}
+          {more}
         </>
       )}
     </>

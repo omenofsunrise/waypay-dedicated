@@ -1,7 +1,15 @@
+import { ClientMenu, type Target } from './ClientMenu'
+import { Comments } from './Comments'
+import type { Summary } from './Contracts'
+import { useSavedSearch } from './useSavedSearch'
+import { usePagedApi, type ListPage } from './InfiniteList'
+import { NameInput } from './NameInput'
 import { DateInput } from './DateInput'
-import { useState, type FormEvent } from 'react'
+import { useState, type MouseEvent, type FormEvent } from 'react'
 import {
+  Ellipsis,
   ArrowLeft,
+  FilePenLine,
   ArrowRight,
   Pencil,
   ChevronDown,
@@ -15,15 +23,13 @@ import {
   UsersRound,
   SearchX,
 } from 'lucide-react'
-import { api, date, field, message, useData } from './api'
+import { api, date, field, message, money, useData } from './api'
 import { useColumns, useWorkspace, type List } from './model'
 import './client-list.css'
 import { useDraft, useDraftForm } from './drafts'
 import {
-  editName,
   editPhone,
   formatPhone,
-  namePattern,
   phonePattern,
   today,
 } from './client-input'
@@ -91,15 +97,10 @@ function Tags({ p }: { p: Person }) {
 }
 export function Clients({ id }: { id: string }) {
   const { can, revision } = useWorkspace()
-  const [q, search] = useState(''),
-    [status, filter] = useState(''),
-    [offset, page] = useState(0)
-  const list = useData<List<Person> & { total: number }>(
-    id
-      ? null
-      : '/clients?' +
-          new URLSearchParams({ search: q, status, offset: String(offset) }),
-    revision,
+  const [q, search] = useSavedSearch('clients'),
+    [status, filter] = useState('')
+  const list = usePagedApi<ListPage<Person>>(
+    id ? null : '/clients?' + new URLSearchParams({ search: q, status }), revision,
   )
   const person = useData<Person>(
     id && id !== 'new' ? '/people/' + encodeURIComponent(id) : null,
@@ -123,15 +124,10 @@ export function Clients({ id }: { id: string }) {
         )}
       </div>
     )
-  function changePage(next: number) {
-    page(next)
-    window.scrollTo(0, 0)
-  }
   const filtered = Boolean(q || status)
   function reset() {
     search('')
     filter('')
-    page(0)
   }
   return (
     <section className="client-list">
@@ -147,7 +143,6 @@ export function Clients({ id }: { id: string }) {
               value={q}
               onChange={(e) => {
                 search(e.target.value)
-                page(0)
               }}
             />
           </label>
@@ -158,58 +153,21 @@ export function Clients({ id }: { id: string }) {
               value={status}
               onChange={(e) => {
                 filter(e.target.value)
-                page(0)
               }}
             >
               <option value="">Все, кроме архива</option>
-              {Object.entries(states).map(([v, n]) => (
-                <option key={v} value={v}>
-                  {v === 'active' ? 'Активные' : v === 'archived' ? 'Архив' : n}
-                </option>
-              ))}
+              <option value="blacklisted">{states.blacklisted}</option>
+              <option value="archived">Архив</option>
             </select>
             <ChevronDown />
           </label>
         </div>
         {!list.data ? (
-          <Wait error={list.error} />
+          list.more
         ) : list.data.items.length ? (
           <>
             <ClientTable people={list.data.items} />
-            <div className="cl-footer">
-              <span aria-live="polite">
-                {list.data.total > 30
-                  ? offset +
-                    1 +
-                    '–' +
-                    Math.min(offset + 30, list.data.total) +
-                    ' из ' +
-                    list.data.total
-                  : (filtered ? 'Найдено' : 'Всего') + ' · ' + list.data.total}
-              </span>
-              {list.data.total > 30 && (
-                <div className="actions">
-                  <button
-                    disabled={!offset}
-                    onClick={() => changePage(offset - 30)}
-                  >
-                    Назад
-                  </button>
-                  <button
-                    disabled={offset + 30 >= list.data.total}
-                    onClick={() => changePage(offset + 30)}
-                  >
-                    Далее
-                  </button>
-                </div>
-              )}
-            </div>
           </>
-        ) : offset ? (
-          <div className="empty">
-            <p>На этой странице больше нет записей</p>
-            <button onClick={() => changePage(0)}>На первую страницу</button>
-          </div>
         ) : (
           <ClientEmpty reset={filtered ? reset : undefined} />
         )}
@@ -257,7 +215,6 @@ export function RecentClients() {
     <section className="client-list card recent">
       <div className="line">
         <h2>Недавние клиенты</h2>
-        <NewClient />
       </div>
       {!data ? (
         <Wait error={error} />
@@ -275,10 +232,33 @@ export function RecentClients() {
   )
 }
 
+function useClientMenu(profile = false) {
+  const { can } = useWorkspace()
+  const [target, set] = useState<Target>()
+  const manage = can('people.manage')
+  function context(p: Person) {
+    if (!manage) return
+    return (event: MouseEvent) => {
+      event.preventDefault()
+      set({ p, x: event.clientX, y: event.clientY })
+    }
+  }
+  function button(p: Person) {
+    return manage && <button type="button" className="client-more" aria-haspopup="dialog"
+      aria-label={'Действия с клиентом ' + p.full_name} onClick={event => {
+        const rect = event.currentTarget.getBoundingClientRect()
+        set({ p, x: rect.right - 300, y: rect.bottom + 5 })
+      }}><Ellipsis /></button>
+  }
+  return { context, button, menu: manage && target &&
+    <ClientMenu {...target} profile={profile} close={() => set(undefined)} /> }
+}
+
 function ClientTable({ people }: { people: Person[] }) {
+  const actions = useClientMenu()
   const columns = useColumns('clients')
   return (
-    <table aria-label="Список клиентов">
+    <><table aria-label="Список клиентов">
       <thead>
         <tr>
           <th>Клиент</th>
@@ -299,6 +279,7 @@ function ClientTable({ people }: { people: Person[] }) {
           return (
             <tr
               key={p.id}
+              onContextMenu={actions.context(p)}
               onClick={(event) => {
                 if (
                   (event.target as Element).closest('a,button,input,select,textarea,[role=button]') ||
@@ -346,22 +327,54 @@ function ClientTable({ people }: { people: Person[] }) {
                 </td>
               ))}
               <td>
-                <ChevronRight />
+                {actions.button(p) || <ChevronRight />}
               </td>
             </tr>
           )
         })}
       </tbody>
-    </table>
+    </table>{actions.menu}</>
   )
 }
 
+export function ClientContracts({ id, preview = false }: { id: string; preview?: boolean }) {
+  const { revision } = useWorkspace()
+  const { data, more } = usePagedApi<ListPage<Summary>>(
+    '/sales?filter=client_history&client=' + encodeURIComponent(id), revision,
+  )
+  return <section className="card padded client-contracts">
+    <div className="line">
+      <h2><FilePenLine />Договоры {data && <small>{data.total}</small>}</h2>
+      {!preview && <a href={'#sales/list?client=' + id}>К рассрочкам</a>}
+    </div>
+    {data?.total === 0 && <small>Договоров пока нет</small>}
+    {data?.items.map(s => {
+      const status = s.terminated_at ? 'Расторгнут' : !s.balance ? 'Закрыт' : s.overdue ? 'Просрочен' : 'Активный'
+      const tone = s.terminated_at || !s.balance ? 'ended' : s.overdue ? 'late' : ''
+      return <a className="client-contract" key={s.id}
+        href={preview ? undefined : '#sales/' + s.id + (s.terminated_at ? '?filter=terminated' : '')}>
+        <div className="line">
+          <b>№{s.number} от {date(s.signed)}</b>
+          <span className={'contract-status ' + tone}>{status}</span>
+          {!preview && <ChevronRight />}
+        </div>
+        <span>{s.goods}</span>
+        <small>Сумма {money(s.total)}{!s.terminated_at && ' · Остаток ' + money(s.balance)}</small>
+        {preview && !s.terminated_at && s.overdue > 0 && <strong className="sale-late">Просрочено {money(s.overdue)}</strong>}
+      </a>
+    })}
+    {more}
+  </section>
+}
+
 function Profile({ p }: { p: Person }) {
+  const actions = useClientMenu(true)
   const { can } = useWorkspace()
   const [edit, set] = useState(false)
   if (edit) return <ClientEditor p={p} cancel={() => set(false)} />
   return (
     <Page route="client" data={p}>
+      {actions.menu}
       <Title
         actions={<Page route="client.actions" data={p}>{
           can('people.manage') && (
@@ -369,19 +382,18 @@ function Profile({ p }: { p: Person }) {
               <Pencil /> Изменить
             </button>
           )
-        }</Page>}
+        }{actions.button(p)}</Page>}
       >
         {p.full_name}
       </Title>
       {can('sales.read') && p.client_id && (
         <div className="actions sale-links">
-          <a href={'#sales/list?client=' + p.client_id}>Рассрочки клиента</a>
-          {can('sales.create') && p.client === 'active' && !p.archived && (
+          {can('sales.create') && p.client !== 'archived' && !p.archived && (
             <a href={'#sales/new?person=' + p.id}>Оформить рассрочку</a>
           )}
         </div>
       )}
-      <section className="card padded">
+      <section className="card padded" onContextMenu={actions.context(p)}>
         <Tags p={p} />
         <div className="fields">
           <div>
@@ -409,48 +421,19 @@ function Profile({ p }: { p: Person }) {
           ))}
         </div>
       </section>
+      {p.client_id && <div className="client-activity">
+        {can('sales.read') && <ClientContracts id={p.client_id} />}
+        <Comments subject="clients" id={p.client_id} />
+      </div>}
       {can('documents.read') && <Documents id={p.id} />}
     </Page>
   )
 }
-const nextNameField = {
-  last_name: 'first_name',
-  first_name: 'middle_name',
-  middle_name: 'birth_date',
-}
-
-function NameInput({ name, value }: { name: keyof typeof nextNameField; value?: string }) {
-  return (
-    <input
-      name={name}
-      defaultValue={value}
-      required={name !== 'middle_name'}
-      autoCapitalize="words"
-      pattern={namePattern}
-      title="Пробел — следующее поле. Shift + пробел — пробел внутри ФИО."
-      onKeyDown={(event) => {
-        if (event.key !== ' ' || event.shiftKey || event.altKey || event.ctrlKey ||
-            event.metaKey || event.nativeEvent.isComposing) return
-        const input = event.currentTarget
-        if (input.selectionStart !== input.value.length || !input.value.trim()) return
-        const next = input.form?.elements.namedItem(nextNameField[name])
-        if (next instanceof HTMLInputElement) {
-          event.preventDefault()
-          if (!event.repeat) next.focus()
-        }
-      }}
-      onChange={(event) => editName(event.currentTarget)}
-      onBlur={(event) => {
-        event.currentTarget.value = event.currentTarget.value.trim()
-      }}
-    />
-  )
-}
-
 type EditorProps = {
   p?: Person
   cancel?: () => void
-  onCreated?: (id: string) => void
+  kind?: 'client' | 'guarantor'
+  onCreated?: (id: string, fullName: string) => void
   notifyRestore?: boolean
 }
 
@@ -459,8 +442,8 @@ export function ClientEditor(props: EditorProps) {
   return <ClientForm key={version} {...props} reset={() => reset(version + 1)} />
 }
 
-function ClientForm({ p, cancel, onCreated, notifyRestore, reset }: EditorProps & { reset: () => void }) {
-  const storage = useDraft<Contact[]>(p ? null : 'client', value =>
+function ClientForm({ p, cancel, onCreated, kind = 'client', notifyRestore, reset }: EditorProps & { reset: () => void }) {
+  const storage = useDraft<Contact[]>(p ? null : kind, value =>
     Array.isArray(value) && value.every(c =>
       (c.kind === 'phone' || c.kind === 'email') &&
       typeof c.value === 'string' && typeof c.primary === 'boolean'),
@@ -497,7 +480,7 @@ function ClientForm({ p, cancel, onCreated, notifyRestore, reset }: EditorProps 
           ...Object.fromEntries([...d].filter(([key]) => !key.startsWith('wp:'))),
           extra: extraFields(d),
           client: p ? field(d, 'client') : 'active',
-          roles: p?.roles ?? [],
+          roles: p?.roles ?? (kind === 'guarantor' ? ['guarantor'] : []),
           contacts,
           archived: d.has('archived'),
           employee_id: d.has('employee_id')
@@ -509,7 +492,10 @@ function ClientForm({ p, cancel, onCreated, notifyRestore, reset }: EditorProps 
       )
       reload()
       draft.clear()
-      if (onCreated) return onCreated(result.id)
+      if (onCreated) {
+        const name = ['last_name', 'first_name', 'middle_name'].map(key => field(d, key)).filter(Boolean)
+        return onCreated(result.id, name.join(' '))
+      }
       cancel?.()
       location.hash = 'clients/' + result.id
     } catch (err) {
@@ -523,7 +509,7 @@ function ClientForm({ p, cancel, onCreated, notifyRestore, reset }: EditorProps 
       {p ? (
         <h1>Изменить карточку клиента</h1>
       ) : (
-        <Title actions={draft.notice}>Новый клиент</Title>
+        <Title actions={draft.notice}>{kind === 'guarantor' ? 'Новый поручитель' : 'Новый клиент'}</Title>
       )}
       <section className="card padded">
         <div className="line">
@@ -545,7 +531,7 @@ function ClientForm({ p, cancel, onCreated, notifyRestore, reset }: EditorProps 
           <Page route="client.field.middle_name" data={p}>
             <label>
               Отчество
-              <NameInput name="middle_name" value={p?.middle_name} />
+              <NameInput name="middle_name" after="birth_date" value={p?.middle_name} />
             </label>
           </Page>
           <Page route="client.field.birth_date" data={p}>

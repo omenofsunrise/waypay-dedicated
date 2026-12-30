@@ -68,6 +68,7 @@ export function ContractPerson({ id, name, client = false, locked = false }: {
           <h2>{p.full_name}</h2>
           {client && <a href={'#clients/' + p.id}>Карточка клиента</a>}
         </div>
+        {p.client === 'blacklisted' && <span className="status blacklisted">В чёрном списке</span>}
         {name !== p.full_name && <small>В договоре — {name}</small>}
         <div className="deal-fact"><Cake /><span><small>Дата рождения</small>{date(p.birth_date)}</span></div>
         <div className="deal-fact"><Home /><span><small>Место проживания</small>{p.actual_address || '—'}</span></div>

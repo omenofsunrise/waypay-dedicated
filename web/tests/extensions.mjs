@@ -25,7 +25,8 @@ try {
   const entity = entityClient('warehouse', controller.signal)
   assert.throws(() => entity('../other'))
   const views = {}
-  warehouse({ React, entity, register: (slot, view) => { views[slot] = view } })
+  const { useInfiniteList } = await server.ssrLoadModule('/src/InfiniteList.tsx')
+  warehouse({ React, entity, useInfiniteList, register: (slot, view) => { views[slot] = view } })
   const warehousePage = can => renderToStaticMarkup(h(Workspace.Provider, { value: { can } },
     h(Slots, { list: [{ plugin: { sha256: 'warehouse' }, views }], slot: 'page' })))
   assert.match(warehousePage(() => true), /Добавить товар в каталог/)
@@ -40,6 +41,29 @@ try {
     contractTab: (id, tab, render) => layers.push({ route: id, mode: 'after', render, tab, order: 0 }),
   })
   const plugin = (id, layers) => ({ plugin: { id, sha256: id, settings: {} }, layers })
+  const { Navigation } = await server.ssrLoadModule('/src/Navigation.tsx')
+  const menu = layers => renderToStaticMarkup(h(Workspace.Provider, {
+    value: { plugins: [plugin('menu', layers)], user: { owner: true } },
+  }, h(Navigation, {
+    items: ['overview', 'sales', 'settings', 'module/demo'].map(id => ({ id, title: id, icon: 'svg' })),
+    current: 'sales', hash: 'sales/123',
+  })))
+  const standard = menu([])
+  assert.match(standard, /href="#sales" aria-current="page"/)
+  assert.match(standard, /<header.*href="#settings".*<\/header>/)
+  assert.match(standard, /<nav.*href="#module\/demo".*<\/nav>/)
+  const customized = menu([
+    { route: 'navigation.item.overview', mode: 'replace', order: 0, render: () => null },
+    { route: 'navigation.item.sales', mode: 'replace', order: 0,
+      render: ({ data }) => h('a', { href: data.href }, data.active && 'Договоры') },
+    { route: 'sidebar.items', mode: 'after', order: 0, render: () => h('a', { href: '#extra' }, 'Дополнительно') },
+    { route: 'navigation.toolbar', mode: 'before', order: 0, render: () => h('button', null, 'Отчёт') },
+  ])
+  assert.doesNotMatch(customized, /href="#overview"/)
+  assert.match(customized, /href="#sales">Договоры/)
+  assert.match(customized, /href="#extra"/)
+  assert.match(customized, /<header.*Отчёт.*<\/header>/)
+  assert.equal(menu([]), standard)
   const plugins = [plugin('reference', layers)]
   const view = (route, data = {}, children) => renderToStaticMarkup(
     h(Workspace.Provider, { value: { plugins, can: () => true } }, h(Page, { route, data }, children)),

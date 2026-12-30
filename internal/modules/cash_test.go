@@ -63,6 +63,20 @@ func testCash(t *testing.T, db *sql.DB, routes []sdk.Route, draft string) {
 	call("/investors/"+investor+"/shares", `{"date":"2024-01-02","percent":"80"}`, 4, 200)
 	call("/investors/"+investor+"/shares", `{"date":"2024-01-02","percent":"70"}`, 4, 409)
 	call("/investors/"+investor+"/shares", `{"date":"2024-01-03","percent":"101"}`, 4, 422)
+	if _, err := db.Exec(`INSERT INTO sales.investor_share_history(investor_id,effective_on,share,recorded_by)
+ SELECT $1,date '2023-12-01'+n,0.5,'operator' FROM generate_series(0,28) n`, investor); err != nil {
+		t.Fatal(err)
+	}
+	for _, offset := range []int{0, 30, 31} {
+		var page struct {
+			Total int
+			Items []struct{ Date string }
+		}
+		raw := call(fmt.Sprintf("/investors/%s/shares?limit=30&offset=%d", investor, offset), "", 0, 200)
+		if json.Unmarshal([]byte(raw), &page) != nil || page.Total != 31 || len(page.Items) != min(30, 31-offset) || (offset == 30 && page.Items[0].Date != "2023-12-01") {
+			t.Fatal(raw)
+		}
+	}
 	move := `{"kind":"investment","to":"` + bank + `","date":"2024-01-01","amount":4500,"investor_id":"` + investor + `"}`
 	call("/cash", move, 5, 204)
 	call("/cash", move, 5, 204)
@@ -128,6 +142,24 @@ func testCash(t *testing.T, db *sql.DB, routes []sdk.Route, draft string) {
 	call(pay, advance, 11, 204)
 	call(pay, strings.Replace(advance, "100,", "99,", 1), 11, 409)
 	check(100, 502, 100, 1, false)
+	for _, query := range []string{"/investors?limit=1&search=Тест", "/investors?limit=1&offset=1&search=Тест", "/investors?limit=1&companyOnly=true"} {
+		var batch struct {
+			Company struct{ ID string }
+			Items   []struct{ ID string }
+			Total   int
+		}
+		raw := call(query, "", 0, 200)
+		if json.Unmarshal([]byte(raw), &batch) != nil || batch.Company.ID == "" || (strings.Contains(query, "search") && batch.Total != 1) {
+			t.Fatal(query, raw)
+		}
+		if strings.Contains(query, "offset") || strings.Contains(query, "companyOnly") {
+			if len(batch.Items) != 0 {
+				t.Fatal(query, raw)
+			}
+		} else if len(batch.Items) != 1 || batch.Items[0].ID != investor {
+			t.Fatal(query, raw)
+		}
+	}
 	checkBank(5200)
 	receipt := `{"amount":502,"paid_on":"2024-02-01","method":"transfer","account_id":"` + bank + `"}`
 	results := make(chan int, 2)
@@ -141,6 +173,18 @@ func testCash(t *testing.T, db *sql.DB, routes []sdk.Route, draft string) {
 		t.Fatal(a, b)
 	}
 	check(602, 0, 100, 2, false)
+	for offset := range 2 {
+		var batch struct {
+			Items []struct{ ID string }
+			Total int
+		}
+		raw := call(fmt.Sprintf("%s?collection=payments&limit=1&offset=%d", path, offset), "", 0, 200)
+		if json.Unmarshal([]byte(raw), &batch) != nil || batch.Total != 2 || len(batch.Items) != 1 || (batch.Items[0].ID == key(11)) != (offset == 1) {
+			t.Fatal(raw)
+		}
+	}
+	call(path+"?collection=related&limit=1", "", 0, 200)
+	call(path+"?limit=1", "", 0, 200)
 	checkBank(5702)
 	rev := "/cash/" + key(11) + "/reverse"
 	call(rev, `{"memo":"Ошибка","date":"2024-01-03"}`, 14, 409)

@@ -35,6 +35,7 @@ const names={install:'Установка',update:'Обновление',disable:
 let token='',catalog=null,pending=false,timer,session=0,watch=0
 function element(tag,text,cls=''){const node=document.createElement(tag);node.textContent=text;node.className=cls;return node}
 function logout(){
+  el('search').value='';saveSearch()
   session++;watch++;clearTimeout(timer);token='';catalog=null;pending=false
   el('list').replaceChildren();el('operation').hidden=true;el('store').hidden=true
   el('exit').hidden=true;el('login').hidden=false;el('message').textContent=''
@@ -152,7 +153,15 @@ async function poll(id,generation){
   }
 }
 el('login').onsubmit=e=>{e.preventDefault();token=el('token').value.trim();el('token').value='';refresh()}
+const searchKey='waypay.store.search.v1'
+try {el('search').value=sessionStorage.getItem(searchKey)||''} catch {}
+function saveSearch(){
+  try {
+    if(el('search').value)sessionStorage.setItem(searchKey,el('search').value)
+    else sessionStorage.removeItem(searchKey)
+  } catch {}
+}
 el('exit').onclick=logout
 el('refresh').onclick=refresh
-el('search').oninput=draw
+el('search').oninput=()=>{saveSearch();draw()}
 </script></body></html>`

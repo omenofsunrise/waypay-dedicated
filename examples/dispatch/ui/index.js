@@ -1,24 +1,15 @@
 export function activate(ctx) {
-  const { createElement: h, useEffect, useState } = ctx.React
+  const { createElement: h, useState } = ctx.React
   const tasks = ctx.entity('tasks')
   ctx.register('page', function Queue({ can }) {
-    const [page, show] = useState()
     const [error, fail] = useState('')
     const [busy, lock] = useState(false)
     const [revision, refresh] = useState(0)
-    const [offset, move] = useState(0)
     const reload = () => refresh(v => v + 1)
-    useEffect(() => {
-      let active = true
-      fail('')
-      tasks.list({ state: 'open', offset, limit: 20 }).then(result => {
-        if (!active) return
-        if (!result.items.length && offset) move(0)
-        else show(result)
-      }, e => { if (active) fail(e.message) })
-      return () => { active = false }
-    }, [revision, offset])
+    const { data: page, more } = ctx.useInfiniteList('tasks:open', revision,
+      batch => tasks.list({ state: 'open', ...batch }))
     async function finish(row) {
+      fail('')
       lock(true)
       try {
         await tasks.update(row, row.values, 'done')
@@ -37,8 +28,6 @@ export function activate(ctx) {
         h('div', null, h('strong', null, 'Договор ', row.values.contract),
           h('div', null, 'Отправил ', row.values.author, ' · ', new Date(row.updated).toLocaleString('ru-RU'))),
         can('sales.create') && h('button', { className: 'primary', disabled: busy, onClick: () => finish(row) }, 'Завершить задачу'))),
-      page?.total > 20 && h('div', { style: bar },
-        h('button', { disabled: !offset, onClick: () => move(offset - 20) }, 'Назад'),
-        h('button', { disabled: offset + 20 >= page.total, onClick: () => move(offset + 20) }, 'Далее')))
+      more)
   })
 }

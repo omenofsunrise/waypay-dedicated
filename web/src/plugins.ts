@@ -1,3 +1,5 @@
+import { ListEnd } from './ListEnd'
+import { useInfiniteList } from './InfiniteList'
 import { entityClient } from './entities'
 import { contributions, type Contributions } from './contributions'
 import { Page } from './Parts'
@@ -20,7 +22,18 @@ export type WidgetProps = { data?: unknown; can: (permission: string) => boolean
 export type Slot = 'overview' | 'page'
 type Cleanup = () => void
 type EditableTerm = { signed: string; total: number; value: string; onEdit: (value: string) => void }
+type NavigationContext = { hash: string; current: string; mobile: boolean }
 export type Points = {
+  'overview.actions': { instance: string; version: string }
+  'navigation.sidebar': NavigationContext
+  'navigation.toolbar': NavigationContext
+  'navigation.logout': NavigationContext
+  [point: `navigation.item.${string}`]: NavigationContext & {
+    id: string; href: string; active: boolean; title: string; Icon: import('lucide-react').LucideIcon
+  }
+  'settings.tabs': { hash: string; showPlugins: boolean }
+  'finance.tabs': { section: string; select: (section: 'company' | 'investors' | 'budget') => void }
+  'contract.tabs': { contract: Contract; panel: string; select: (panel: string) => void }
   'contract.field.signed': EditableTerm
   'contract.field.initial': EditableTerm
   'contract.field.initial_percent': EditableTerm
@@ -71,6 +84,8 @@ export type ExtensionContext = Contributions & {
   apiVersion: 1 | 2
   call: <T = unknown>(module: string, method: string, body?: object, key?: string) => Promise<T>
   field: (name: string) => string
+  ListEnd: typeof ListEnd
+  useInfiniteList: typeof useInfiniteList
   Point: typeof Page
   http: <T = unknown>(path: string, body?: object, method?: string, key?: string) => Promise<T>
   rpc: <T = unknown>(method: string, body?: object, key?: string) => Promise<T>
@@ -144,6 +159,8 @@ async function load(
         if (!/^[a-z][a-z0-9_-]*$/.test(name)) throw Error('Некорректное имя поля')
         return 'wp:' + p.id + ':' + name
       },
+      ListEnd,
+      useInfiniteList,
       Point: Page,
       http(path, body, method, key) {
         const prefix = '/workspace/http/' + p.id + '/'

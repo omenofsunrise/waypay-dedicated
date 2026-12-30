@@ -1,0 +1,125 @@
+.workspace-shell {
+  --rail: clamp(204px, 17vw, 248px);
+  --bar-height: 68px;
+  width: 100%;
+  max-width: 100dvw;
+  display: grid;
+  grid-template-columns: var(--rail) minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  min-height: 100dvh;
+}
+.workspace-header, .workspace-tools, .workspace-menu a, .workspace-tools a {
+  display: flex;
+  align-items: center;
+}
+.workspace-header {
+  grid-column: 1 / -1;
+  min-width: 0;
+  background: white;
+  border-bottom: 1px solid var(--line);
+  padding: 8px 24px;
+  min-height: var(--bar-height);
+  gap: 12px;
+}
+.workspace-tools {
+  margin-left: auto;
+  min-width: 0;
+  gap: 8px;
+  padding: 4px;
+  overflow-x: auto;
+}
+.workspace-header button, .workspace-tools a, .workspace-drawer .line button {
+  min-width: 44px;
+  min-height: 44px;
+  border: none;
+  border-radius: 12px;
+  justify-content: center;
+  color: var(--muted);
+  padding: 10px;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 700;
+}
+.workspace-role {
+  padding-left: 20px;
+  margin-left: 6px;
+  border-left: 1px solid var(--line);
+  font-size: 14px;
+  font-weight: 700;
+}
+.workspace-rail {
+  background: white;
+  border-right: 1px solid var(--line);
+}
+.workspace-rail .workspace-menu {
+  position: sticky;
+  top: 0;
+  max-height: 100dvh;
+  padding: 24px 12px;
+}
+.workspace-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  background: white;
+  padding: 6px;
+  overflow-wrap: anywhere;
+}
+.workspace-menu > * { flex: none; }
+.workspace-menu a {
+  min-height: 48px;
+  padding: 11px 14px;
+  gap: 12px;
+  font-size: 15px;
+  font-weight: 700;
+  color: #485568;
+  border-radius: 12px;
+}
+.workspace-menu a:hover, .workspace-tools a:hover { background: var(--paper); color: var(--ink); }
+.workspace-menu a[aria-current], .workspace-tools a[aria-current] {
+  background: var(--soft);
+  color: var(--deep);
+}
+.workspace-menu a[aria-current]::after {
+  content: '';
+  margin-left: auto;
+  width: 6px;
+  height: 6px;
+  flex: none;
+  background: var(--accent);
+  border-radius: 50%;
+}
+.workspace-menu a[href^="#module/"]:not(a[href^="#module/"] + a) { margin-top: 16px; }
+.workspace-shell > main {
+  min-width: 0;
+  width: auto;
+  margin-inline: var(--gutter);
+}
+@media (min-width: 1101px) {
+  .workspace-shell > main { --gutter: clamp(22px, 2.4vw, 46px); }
+}
+@media (max-width: 1100px) {
+  .workspace-shell { display: block; }
+  .workspace-header { padding: 5px 12px; min-height: 60px; gap: 6px; }
+  .workspace-header .brand { font-size: 22px; gap: 7px; }
+  .workspace-header .brand img { width: 30px; height: 30px; }
+}
+dialog.workspace-drawer {
+  margin: 0;
+  padding: 0;
+  border: none;
+  width: min(328px, 90vw);
+  max-width: none;
+  max-height: none;
+  height: 100dvh;
+  border-radius: 0 20px 20px 0;
+}
+.workspace-drawer::backdrop { background: #101c2c75; backdrop-filter: blur(3px); }
+.drawer-body { min-height: 100%; padding: 12px 10px max(16px, env(safe-area-inset-bottom)); }
+.drawer-body > .line { margin: 0 6px 12px 18px; }
+@media (max-width: 640px) {
+  .workspace-header { padding-inline: 5px; }
+  .workspace-role, .workspace-tools a[href="#settings"] span { display: none; }
+  .workspace-tools { gap: 2px; }
+}

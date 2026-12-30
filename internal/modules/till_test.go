@@ -167,6 +167,35 @@ func TestTill(t *testing.T) {
 		t.Fatal(err)
 	}
 	id = result.ID
+	t.Run("comments", func(t *testing.T) {
+		const clientID = "00000000-0000-4000-8000-000000000001"
+		if !strings.Contains(call("/sales?filter=client_history&client="+clientID, "", 200), result.ID) {
+			t.Fatal("missing client contract")
+		}
+		defer func() { id = result.ID }()
+		for _, thread := range []struct{ path, id, body string }{{"/sales/{id}/comments", result.ID, "Договор"}, {"/clients/{id}/comments", clientID, "Клиент"}} {
+			id = thread.id
+			call(thread.path, `{"body":" "}`, 422)
+			body := `{"body":"` + thread.body + `"}`
+			call(thread.path, body, 204)
+			call(thread.path, body, 204)
+			call(thread.path, `{"body":"Другое"}`, 409)
+			var page struct {
+				Total int
+				Items []struct {
+					Body string
+					Mine bool
+				}
+			}
+			raw := call(thread.path+"?limit=1", "", 200)
+			if json.Unmarshal([]byte(raw), &page) != nil || page.Total != 1 || len(page.Items) != 1 || !page.Items[0].Mine || page.Items[0].Body != thread.body {
+				t.Fatal(raw)
+			}
+			if err := json.Unmarshal([]byte(call(thread.path+"?offset=1", "", 200)), &page); err != nil || len(page.Items) != 0 {
+				t.Fatal(page, err)
+			}
+		}
+	})
 	const stage = "/sales/{id}/stage"
 	const pending = `{"module":"review","code":"pending","revision":0}`
 	const approved = `{"module":"review","code":"approved","revision":1}`
@@ -278,6 +307,23 @@ func TestTill(t *testing.T) {
 	call(pay, `{"paid_on":"2024-01-03","amount":349,"method":"cash"}`, 422)
 	finance("writeoff", "2", 204)
 	verify(250, 250, 0)
+	var full, firstPage struct {
+		Adjustments []struct{ ID string }
+		Total       int `json:"adjustments_total"`
+	}
+	if json.Unmarshal([]byte(call("/sales/{id}", "", 200)), &full) != nil || len(full.Adjustments) < 2 ||
+		json.Unmarshal([]byte(call("/sales/{id}?limit=1", "", 200)), &firstPage) != nil || firstPage.Total != len(full.Adjustments) || len(firstPage.Adjustments) != 1 || firstPage.Adjustments[0] != full.Adjustments[0] {
+		t.Fatal(full, firstPage)
+	}
+	var second struct {
+		Items []struct{ ID string }
+		Total int
+	}
+	raw := call("/sales/{id}?collection=adjustments&limit=1&offset=1", "", 200)
+	if json.Unmarshal([]byte(raw), &second) != nil || second.Total != firstPage.Total || len(second.Items) != 1 || second.Items[0] != full.Adjustments[1] || second.Items[0] == firstPage.Adjustments[0] {
+		t.Fatal(raw)
+	}
+
 	if !strings.Contains(call("/sales?filter=archive", "", 200), id) {
 		t.Fatal("writeoff not archived")
 	}

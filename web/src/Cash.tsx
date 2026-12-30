@@ -1,8 +1,10 @@
+import type { CashAction } from './financeActions'
+import { usePagedApi } from './InfiniteList'
 import { useState, type FormEvent } from 'react'
-import { Plus } from 'lucide-react'
-import { api, date, field, message, money, useData } from './api'
+import { ArrowDownLeft, ArrowUpRight, ArrowRightLeft, ChevronDown, Plus } from 'lucide-react'
+import { api, date, field, message, money } from './api'
 import { useWorkspace } from './model'
-import { Wait, Page } from './Parts'
+import { Page } from './Parts'
 import { DateInput } from './DateInput'
 import { RublesInput } from './RublesInput'
 import { rubles } from './rubles'
@@ -23,15 +25,15 @@ const types = [
   ['profit_to_budget', 'Вывод в бюджет из дохода'],
   ['budget_withdrawal', 'Вывод из бюджета'],
 ] as const
-const limit = 30
-function CashForm({ budget, investor, account, cancel }: {
+export function CashForm({ budget, investor, account, cancel, operation }: {
+  operation?: CashAction
   budget: string; investor: string; account: string; cancel: () => void
 }) {
   const { reload } = useWorkspace()
   const [key] = useState(() => crypto.randomUUID())
   const [busy, lock] = useState(false)
   const [error, fail] = useState('')
-  const [kind, change] = useState(investor ? 'investment' : 'budget_withdrawal')
+  const [kind, change] = useState<string>(operation ?? (investor ? 'investment' : 'budget_withdrawal'))
   const incoming = kind === 'investment'
   const withdrawal = kind === 'budget_withdrawal'
   const transfer = kind === 'capital_to_budget' || kind === 'profit_to_budget'
@@ -53,17 +55,35 @@ function CashForm({ budget, investor, account, cancel }: {
     } catch (e) { fail(message(e)) }
     finally { lock(false) }
   }
-  return <form className="finance-form card padded" onSubmit={submit}>
+  const Icon = incoming ? ArrowDownLeft : transfer ? ArrowRightLeft : ArrowUpRight
+  const description = incoming ? 'Зачисление в кассу'
+    : transfer ? 'Перевод из кассы в бюджет компании'
+    : withdrawal ? 'Списание из общего бюджета компании' : 'Выплата инвестору из кассы'
+  return <form className="cash-entry card padded" onSubmit={submit}>
+    <div className="cash-entry-heading">
+      <Icon aria-hidden="true" />
+      <div>
+        <h2>Новая операция</h2>
+        <small aria-live="polite">{description}</small>
+      </div>
+    </div>
     <fieldset disabled={busy}>
-      <label>Операция<select value={kind} onChange={e => change(e.target.value)}>
-        {types.filter(([code]) => investor || code === 'budget_withdrawal').map(([code, title]) => <option value={code} key={code}>{title}</option>)}
-      </select></label>
-      {withdrawal && <small>Списание из общего бюджета компании</small>}
-        <label>Сумма, ₽<RublesInput name="amount" /></label>
-        <label>Дата операции<DateInput name="date" defaultValue={new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Moscow' })} required /></label>
-        <label>Комментарий<input name="memo" maxLength={1000} /></label>
-      <div className="actions"><button type="button" onClick={cancel}>Отмена</button>
-        <button className="primary">Провести</button></div>
+      <label>Тип операции
+        <span className="cash-kind">
+          <select disabled={!!operation} value={kind} onChange={e => change(e.target.value)}>
+            {types.filter(([code]) => investor || code === 'budget_withdrawal').map(([code, title]) =>
+              <option value={code} key={code}>{title}</option>)}
+          </select>
+          <ChevronDown aria-hidden="true" />
+        </span>
+      </label>
+      <label>Сумма, ₽<RublesInput name="amount" placeholder="0,00" /></label>
+      <label>Дата операции<DateInput name="date" defaultValue={new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Moscow' })} required /></label>
+      <label className="cash-memo">Комментарий<input name="memo" maxLength={1000} placeholder="Необязательно" /></label>
+      <div className="actions">
+        <button type="button" onClick={cancel}>Отмена</button>
+        <button className="primary">{busy ? 'Проводим…' : 'Провести'}</button>
+      </div>
     </fieldset>
     {error && <p role="alert">{error}</p>}
   </form>
@@ -71,16 +91,13 @@ function CashForm({ budget, investor, account, cancel }: {
 
 export function Cash({ budget, investor, account, archived }: { budget: string; investor: string; account: string; archived: boolean }) {
   const { revision, user } = useWorkspace()
-  const [offset, move] = useState(0)
   const [form, show] = useState('')
-  const { data, error } = useData<Book>('/sales/cash?' + new URLSearchParams({
-    investor, account, offset: String(offset), limit: String(limit),
-  }), revision)
+  const { data, more } = usePagedApi<Book>('/sales/cash?' + new URLSearchParams({ investor, account }), revision)
   const names = new Map(data?.accounts.map(a => [a.id, a.name]))
   return <>
-    {!data ? <Wait error={error} /> : <div className="finance-stack">
+    {!data ? more : <div className="finance-stack">
       {form && <CashForm budget={budget} investor={investor} account={account}
-        cancel={() => { show(''); move(0) }} />}
+        cancel={() => show('')} />}
       <section className="finance-card">
         <div className="line"><h2>Журнал операций · {data.total}</h2>
           {!archived && !form && <button className="primary" onClick={() => show('entry')}><Plus />Операция</button>}
@@ -106,11 +123,7 @@ export function Cash({ budget, investor, account, archived }: { budget: string; 
             </div>
           </div>
         })}
-        {data.total > limit && <div className="actions">
-          <button disabled={!offset} onClick={() => move(offset - limit)}>Назад</button>
-          {offset + 1}–{offset + data.items.length} из {data.total}
-          <button disabled={offset + limit >= data.total} onClick={() => move(offset + limit)}>Далее</button>
-        </div>}
+        {more}
       </section>
     </div>}
   </>

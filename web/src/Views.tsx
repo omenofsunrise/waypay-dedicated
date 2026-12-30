@@ -1,11 +1,11 @@
+import { usePagedApi, type ListPage } from './InfiniteList'
 import { RefreshCw, Blocks, Settings2, UsersRound } from 'lucide-react'
-import { useData } from './api'
-import { useWorkspace, type Staff, type List } from './model'
+import { useWorkspace, type Staff } from './model'
 import { Page, Title, Wait, Empty, Status } from './Parts'
 
 export function Employees() {
   const { revision, can, open } = useWorkspace()
-  const { data, error } = useData<List<Staff>>('/employees', revision)
+  const { data, more } = usePagedApi<ListPage<Staff>>('/employees', revision)
   return (
     <>
       <Title>Сотрудники</Title>
@@ -55,10 +55,11 @@ export function Employees() {
                 <h2>Сотрудников пока нет</h2>
               </Empty>
             )}
+            {more}
           </section>
         </Page>
       ) : (
-        <Wait error={error} />
+        more
       )}
     </>
   )

@@ -154,8 +154,56 @@ export function activate(ctx) {
 | contract.create.fields | signed и total |
 | client, client.actions | Карточка человека |
 | client.fields | Карточка при редактировании, undefined при создании |
+| overview.actions | instance и version. Быстрые действия на главной странице |
+| navigation.sidebar, navigation.toolbar, navigation.logout | hash, current (ID активного раздела), mobile (меню открывается в боковом окне) |
+| navigation.item.ID | Те же поля и id, href, active, title, Icon |
+| settings.tabs | hash, showPlugins |
+| finance.tabs | section и select для company, investors, budget |
+| contract.tabs | contract, panel и select для названия стандартной вкладки или адреса вкладки модуля |
 
 Деньги передаются в копейках. Компонент получает data, route, reload, api, can, money и date. Режимы before и after добавляют соседние компоненты. wrap оборачивает children. replace заменяет стандартный блок. Четвёртый аргумент задаёт порядок по возрастанию, затем используется ID пакета. Один пакет может зарегистрировать один компонент на сочетание точки и режима. При двух заменах возвращается стандартный блок с предупреждением. Если обёртка или замена падает при рендере, отображается исходное содержимое.
+
+### Бесконечная прокрутка
+
+В компоненте расширения вызовите хук `ctx.useInfiniteList`. Его первый аргумент — уникальный ключ запроса со всеми фильтрами, второй — номер обновления данных, третий — функция запроса. Она получает `{offset, limit}` и возвращает Promise объекта `{items, total}`. Сервер должен сортировать записи в устойчивом порядке с уникальным ID для разрешения совпадений. По умолчанию загружается по 30 записей.
+
+```js
+function Tasks() {
+  const h = ctx.React.createElement
+  const [revision, refresh] = ctx.React.useState(0)
+  const { data, more } = ctx.useInfiniteList('tasks:open', revision,
+    batch => ctx.entity('tasks').list({ state: 'open', ...batch }))
+  return h('section', null,
+    h('button', { onClick: () => refresh(v => v + 1) }, 'Обновить'),
+    data?.items.map(row => h('p', { key: row.id }, row.values.contract)),
+    more)
+}
+```
+
+Размещайте `more` после списка, вне таблицы, в том числе при начальной загрузке. Компонент подгружает записи при приближении к концу, показывает повтор при ошибке и исчезает после последней записи. При собственной логике запросов доступен `ctx.ListEnd` с параметрами `loading`, `error` и `next`. Уберите его после последней порции.
+
+В карточке договора массивы payments, adjustments и related содержат первую порцию. Полные количества доступны в payments_total, adjustments_total и related_total. Для следующих порций запросите GET /sales/{id} с параметрами collection=payments, collection=adjustments или collection=related, limit и offset. Для расторгнутого договора добавьте filter=terminated. Без параметров пагинации прежний API карточки возвращает полные массивы.
+
+### Меню и кнопки вкладок
+
+Пункты слева и в мобильном меню используют одни и те же точки. ID разделов — overview, sales, sales/new (точка `navigation.item.sales.new`), clients, investors (Финансы), employees. Настройки находятся в верхней панели и имеют ID settings. Для страницы пакета используйте `navigation.item.module.ID_ПАКЕТА`. В `sidebar.items` можно по-прежнему добавлять ссылки. Скрытие пункта не меняет права доступа и прямой адрес страницы.
+
+Пример внутри функции активации пакета
+
+```js
+const h = ctx.React.createElement
+ctx.page('navigation.item.employees', 'replace', () => null)
+ctx.page('navigation.item.sales', 'replace', ({ data }) =>
+  h('a', { href: data.href, 'aria-current': data.active ? 'page' : undefined },
+    h(data.Icon), 'Договоры'))
+ctx.page('navigation.toolbar', 'before', ({ can }) =>
+  can('people.read') ? h('a', { href: '#clients' }, 'Клиенты') : null)
+ctx.page('settings.tabs', 'wrap', ({ children }) =>
+  ctx.React.Children.map(children, child => child.props.href === '#settings/plugins'
+    ? ctx.React.cloneElement(child, {}, 'Модули') : child))
+```
+
+Для кнопок внутри вкладок используйте `contract.tabs`, `finance.tabs` и `settings.tabs` с режимами wrap или replace. Изменяя подпись через cloneElement, сохраняйте обработчики и состояние выбранной вкладки. Дополнительные кнопки можно вывести через before или after.
 
 `ctx.contractTab(id, title, View, order)` добавляет вкладку в договор. Её адрес внутри интерфейса имеет вид contract.tab.module.id. В собственном компоненте можно вывести ctx.Point и принимать слои других пакетов. Выбирайте имена с префиксом ID модуля и избегайте циклического вложения. Для отдельной страницы используйте ctx.register('page', View), для виджета главной — ctx.register('overview', View). Для сообщений в текущем окне доступны ctx.emit и ctx.on.
 
@@ -364,3 +412,5 @@ const page = await requests.list({ state: 'issued', limit: 20, offset: 0 })
 Начиная с sales/13 событие `sales.cash.v1` содержит id операции, kind и reversal_of (пустая строка у исходной операции). Для обработчика transactions объявите разрешение sales.cash. Он выполняется в транзакции новой кассовой записи. Для получения окончательного распределения по строкам читайте sales.allocations после фиксации транзакции. При сторно исходная оплата сохраняется. Проверяйте её действие через sales.active_payments и используйте sales.effective_schedule.covered. Расширения могут добавлять свои типы в sales.operation_types через одобренную миграцию.
 
 С sales/14 журнал cash находится в карточке инвестора. Доступны слои investors, investor.actions, cash и cash.entry. При замене payment.field.method передайте method. Сервер определяет кассу по investor_id договора. Событие sales.created.v1 включает investor_id. При оформлении договора операция purchase и фактически полученный аванс проходят в транзакции создания договора.
+
+В постраничном списке инвесторов поле history_total содержит число изменений доли. История доступна по GET /sales/investors/{id}/shares с параметрами limit и offset.

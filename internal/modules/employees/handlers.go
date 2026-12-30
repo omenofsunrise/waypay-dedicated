@@ -47,8 +47,20 @@ func fail(w http.ResponseWriter, err error) {
 	}
 }
 
-func list[T any](w http.ResponseWriter, r *http.Request, db *sql.DB, query string, scan func(*sql.Rows, *T) error) {
-	rows, err := db.QueryContext(r.Context(), query)
+func list[T any](w http.ResponseWriter, r *http.Request, db *sql.DB, query, countQuery string, scan func(*sql.Rows, *T) error) {
+	var args []any
+	var total int
+	page := httpapi.ParsePage(r, 30, 100)
+	paged := countQuery != "" && (r.URL.Query().Has("limit") || r.URL.Query().Has("offset"))
+	if paged {
+		if err := db.QueryRowContext(r.Context(), countQuery).Scan(&total); err != nil {
+			fail(w, err)
+			return
+		}
+		query += " LIMIT $1 OFFSET $2"
+		args = []any{page.Limit, page.Offset}
+	}
+	rows, err := db.QueryContext(r.Context(), query, args...)
 	if err != nil {
 		fail(w, err)
 		return
@@ -67,13 +79,17 @@ func list[T any](w http.ResponseWriter, r *http.Request, db *sql.DB, query strin
 		fail(w, err)
 		return
 	}
+	if paged {
+		httpapi.WriteList(w, items, total, page)
+		return
+	}
 	httpapi.WriteJSON(w, 200, map[string]any{"items": items})
 }
 
 func (m *Module) list(w http.ResponseWriter, r *http.Request) {
 	list(w, r, m.db, `SELECT e.id,e.platform_user_id,e.full_name,e.department,e.position,e.active,
  ARRAY(SELECT role_name FROM employee_roles WHERE employee_id=e.id ORDER BY role_name)
- FROM employees e ORDER BY full_name,id`, func(rows *sql.Rows, e *employee) error {
+ FROM employees e ORDER BY full_name,id`, "SELECT count(*) FROM employees", func(rows *sql.Rows, e *employee) error {
 		err := rows.Scan(&e.ID, &e.User, &e.Name, &e.Department, &e.Position, &e.Active, pq.Array(&e.Roles))
 		if err != nil {
 			return err
@@ -88,7 +104,7 @@ func (m *Module) list(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *Module) roles(w http.ResponseWriter, r *http.Request) {
-	list(w, r, m.db, `SELECT name,source,ARRAY(SELECT rule_code FROM role_rules JOIN rules ON code=rule_code AND active WHERE role_name=name ORDER BY rule_code) FROM roles WHERE active ORDER BY name`, func(rows *sql.Rows, item *role) error {
+	list(w, r, m.db, `SELECT name,source,ARRAY(SELECT rule_code FROM role_rules JOIN rules ON code=rule_code AND active WHERE role_name=name ORDER BY rule_code) FROM roles WHERE active ORDER BY name`, "", func(rows *sql.Rows, item *role) error {
 		if err := rows.Scan(&item.Name, &item.Source, pq.Array(&item.Permissions)); err != nil {
 			return err
 		}

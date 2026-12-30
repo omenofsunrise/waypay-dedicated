@@ -95,6 +95,33 @@ INSERT INTO roles SELECT id,'investor' FROM persons;
 	if !strings.Contains(got, "test-ref") || !strings.Contains(got, list.Items[0].Client) || !strings.Contains(got, "blacklisted") {
 		t.Fatal(got)
 	}
+	actions := func(id, body string, code int) string {
+		method := "POST"
+		if body == "" {
+			method = "GET"
+		}
+		return call(m.clientActions, method, "/clients/"+id+"/actions", id, body, "application/json", code)
+	}
+	if !strings.Contains(actions(id, "", 200), `"can_delete":false`) {
+		t.Fatal("linked client removable")
+	}
+	actions(id, `{"action":"delete","revision":2}`, 409)
+	var free struct{ ID string }
+	json.Unmarshal([]byte(call(m.save, "POST", "/people", "", `{"first_name":"Анна","last_name":"Тест","client":"active","contacts":[{"kind":"phone","value":"9002223344","primary":true}]}`, "application/json", 200)), &free)
+	if !strings.Contains(actions(free.ID, "", 200), `"can_delete":true`) {
+		t.Fatal("unlinked client not removable")
+	}
+	actions(free.ID, `{"action":"blacklist","revision":1}`, 204)
+	actions(free.ID, `{"action":"delete","revision":1}`, 409)
+	actions(free.ID, `{"action":"unblacklist","revision":2}`, 204)
+	actions(free.ID, `{"action":"archive","revision":3}`, 204)
+	actions(free.ID, `{"action":"restore","revision":3}`, 409)
+	actions(free.ID, `{"action":"restore","revision":4}`, 204)
+	if !strings.Contains(call(m.list, "GET", "/clients?status=active", "", "", "", 200), free.ID) {
+		t.Fatal("restored client missing from active list")
+	}
+	actions(free.ID, `{"action":"delete","revision":5}`, 204)
+	call(m.get, "GET", "/people/"+free.ID, free.ID, "", "", 404)
 	var b bytes.Buffer
 	writer := multipart.NewWriter(&b)
 	writer.WriteField("kind", "Паспорт")

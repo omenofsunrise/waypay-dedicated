@@ -3,18 +3,17 @@ export function activate(ctx) {
   const products = ctx.entity('products')
   const requests = ctx.entity('requests')
   const labels = { new: 'К выдаче', issued: 'Выдано', cancelled: 'Отменено' }
-  const limit = 15
   const layout = { display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'end' }
 
   ctx.register('page', function Warehouse({ can }) {
-    const [page, show] = useState(null)
     const [catalog, setCatalog] = useState([])
     const [filter, select] = useState('')
-    const [offset, move] = useState(0)
     const [revision, refresh] = useState(0)
     const [busy, lock] = useState(false)
     const [error, fail] = useState('')
     const write = can('sales.create')
+    const { data: page, more } = ctx.useInfiniteList('requests:' + filter, revision,
+      batch => requests.list({ state: filter, ...batch }))
     useEffect(() => {
       let active = true
       async function load() {
@@ -24,16 +23,12 @@ export function activate(ctx) {
           part = await products.list({ limit: 100, offset: items.length })
           items.push(...part.items)
         } while (active && part.items.length && items.length < part.total)
-        const result = await requests.list({ state: filter, offset, limit })
         if (!active) return
         setCatalog(items)
-        if (!result.items.length && offset) move(Math.max(0, offset - limit))
-        else show(result)
       }
-      show(null)
       load().catch(e => { if (active) fail(e.message) })
       return () => { active = false }
-    }, [filter, offset, revision])
+    }, [revision])
 
     async function save(operation, form) {
       lock(true)
@@ -41,7 +36,7 @@ export function activate(ctx) {
       try {
         await operation()
         form?.reset()
-        if (form) { select(''); move(0) }
+        if (form) { select('') }
         refresh(v => v + 1)
       } catch (e) { fail(e.message) }
       finally { lock(false) }
@@ -79,17 +74,15 @@ export function activate(ctx) {
         : page && h('p', null, 'Сначала добавьте товар в каталог.')),
       h('div', { style: layout }, Object.entries({ '': 'Все', ...labels }).map(([code, title]) =>
         h('button', { key: code, className: code === filter ? 'primary' : '', disabled: busy,
-          onClick: () => { select(code); move(0) } },
+          onClick: () => { select(code) } },
         title, page ? ' · ' + (code ? counts[code] ?? 0 : Object.values(counts).reduce((a,b) => a+b, 0)) : ''))),
-      !page ? !error && 'Загрузка…' : !page.items.length ? 'Заявок пока нет' :
+      !page ? null : !page.items.length ? 'Заявок пока нет' :
         page.items.map(row => h('div', { key: row.id, style: { ...layout, alignItems: 'center', borderTop: '1px solid var(--line)', paddingTop: 14 } },
           h('strong', { style: { flex: '1 1 200px' } }, names.get(row.values.product) ?? row.values.product, ' · ', row.values.quantity, ' шт.'),
           h('span', null, labels[row.state]),
           write && row.state === 'new' && h('div', { style: layout },
             button('Выдать', () => save(() => requests.update(row, row.values, 'issued')), false, true),
             button('Отменить', () => save(() => requests.update(row, row.values, 'cancelled')))))),
-      page && page.total > limit && h('div', { style: layout },
-        button('Назад', () => move(offset - limit), !offset),
-        button('Далее', () => move(offset + limit), offset + limit >= page.total)))
+      more)
   })
 }

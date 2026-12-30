@@ -241,3 +241,42 @@
   border-color: #dc2626;
   background: #fef2f2;
 }
+
+button.client-more {
+  min-height: 36px;
+  width: 36px;
+  padding: 0;
+  color: var(--muted);
+  border-color: transparent;
+  background: transparent;
+}
+.client-list .client-more { margin-inline: -7px; }
+dialog.client-menu {
+  position: fixed;
+  margin: 0;
+  width: min(300px, 100vw - 16px);
+  padding: 6px;
+  border-radius: 14px;
+  box-shadow: 0 10px 38px #10182824;
+}
+dialog.client-menu:focus { outline: none; }
+.client-menu button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.client-menu::backdrop { background: #1018280a; }
+.client-menu :is(strong, small) {
+  display: block;
+  padding: 10px 12px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.client-menu strong { border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.client-menu button {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  border: none;
+  padding: 10px 12px;
+  font-size: 14px;
+}
+.client-menu .client-delete { color: #b42318; }
+.client-menu .client-delete:hover:enabled { background: #fff1f0; }
+.client-confirm > div { display: grid; gap: 18px; }

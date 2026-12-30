@@ -1,3 +1,4 @@
+import { usePagedApi, type ListPage } from './InfiniteList'
 import { Reverse } from './CashFields'
 import { Page } from './Parts'
 import { useState } from 'react'
@@ -6,12 +7,20 @@ import { useColumns, useWorkspace } from './model'
 import type { Contract } from './Sales'
 import type { scheduleRows } from './schedule-rows'
 
+function useContractRows<T>(sale: Contract, collection: 'payments' | 'related' | 'adjustments', items: T[], total: number) {
+  const { revision } = useWorkspace()
+  const path = '/sales/' + sale.id + '?collection=' + collection + (sale.terminated_at ? '&filter=terminated' : '')
+  return usePagedApi<ListPage<T>>(path, revision, 30, { items, total })
+}
+
 export function Related({ sale }: { sale: Contract }) {
+  const { data, more } = useContractRows(sale, 'related', sale.related, sale.related_total)
+  const related = data?.items ?? sale.related
   return (
     <section className="card padded">
       <h2>Другие договоры клиента</h2>
-      {!sale.related.length && <small>Других договоров нет</small>}
-      {sale.related.map(r => (
+      {!related.length && <small>Других договоров нет</small>}
+      {related.map(r => (
         <a className="deal-related" href={'#sales/' + r.id} key={r.id}>
           <b>№{r.number} · {date(r.signed)}</b>
           <span className={'contract-status' + (r.overdue ? ' late' : '')}>
@@ -19,6 +28,7 @@ export function Related({ sale }: { sale: Contract }) {
           </span>
         </a>
       ))}
+      {more}
     </section>
   )
 }
@@ -91,16 +101,20 @@ export function PaymentTables({ sale, rows, actor }: {
   rows: ReturnType<typeof scheduleRows>
   actor: (id: string) => string
 }) {
+  const { data, more } = useContractRows(sale, 'payments', sale.payments, sale.payments_total)
+  const changes = useContractRows(sale, 'adjustments', sale.adjustments, sale.adjustments_total)
+  const adjustments = changes.data?.items ?? sale.adjustments
+  const receipts = data?.items ?? sale.payments
   const payments = useColumns('payments')
   const schedule = useColumns('schedule')
   return (
     <>
       <section className="card padded">
         <h2>Полученные платежи</h2>
-        {!sale.payments.length ? <small>Оплат пока нет</small> : (
+        {!receipts.length ? <small>Оплат пока нет</small> : (
           <table className="deal-table">
             <thead><tr><th>Дата</th><th>Сумма</th><th>Способ оплаты</th><th>Платёж принял</th><th>Заметка</th>{payments.map(l => <th key={l.route}>{l.column?.label}</th>)}</tr></thead>
-            <tbody>{sale.payments.map(p => (
+            <tbody>{receipts.map(p => (
               <tr key={p.id} className={p.reversed ? 'reversed-payment' : undefined}>
                 <td data-label="Дата">{date(p.paid_on)}</td>
                 <td data-label="Сумма">{money(p.amount)}{p.is_initial && <small>Аванс</small>}
@@ -119,15 +133,16 @@ export function PaymentTables({ sale, rows, actor }: {
             ))}</tbody>
           </table>
         )}
+        {more}
       </section>
-      {!!sale.adjustments?.length && (
+      {!!adjustments.length && (
         <section className="card padded">
           <h2>Корректировки долга</h2>
           <p>По договору {money(sale.original_total ?? sale.total)} · После изменений {money(sale.total)}</p>
           <table className="deal-table">
             <thead><tr><th>Дата</th><th>Основание</th><th>Платёж</th><th>Изменение</th><th>Сотрудник</th></tr></thead>
-            <tbody>{sale.adjustments.map(a => (
-              <tr key={a.module + a.changed_at + a.num}>
+            <tbody>{adjustments.map(a => (
+              <tr key={a.id}>
                 <td data-label="Дата">{new Date(a.changed_at).toLocaleDateString('ru-RU', { timeZone: 'Europe/Moscow' })}</td>
                 <td data-label="Основание">{a.reason}</td>
                 <td data-label="Платёж">№{a.num}</td>
@@ -136,6 +151,7 @@ export function PaymentTables({ sale, rows, actor }: {
               </tr>
             ))}</tbody>
           </table>
+          {changes.more}
         </section>
       )}
       <section className="card padded">

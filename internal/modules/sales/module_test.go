@@ -79,7 +79,7 @@ func TestSalePostgres(t *testing.T) {
 	}
 	_, err = db.Exec(`CREATE TABLE sales.workspace_plugins(module text,enabled bool);SET search_path=sales,public;` + stagesSQL + deferSQL + ledgerSQL + cashSQL + investorAccountsSQL + `
  INSERT INTO people.persons(last_name,first_name,middle_name,registration_address,actual_address) VALUES('Тест','Клиент','','',''),('Тест','Поручитель','','','');
- INSERT INTO people.clients(person_id,state) SELECT id,'active' FROM people.persons WHERE first_name='Клиент';`)
+ INSERT INTO people.clients(person_id,state) SELECT id,'blacklisted' FROM people.persons WHERE first_name='Клиент';`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,6 +187,56 @@ func TestSalePostgres(t *testing.T) {
 	id = result.ID
 	call(m.sale, "/sales", body, 200)
 	checkNumber(501, 501)
+	var home struct {
+		Balance int
+		Latest  *struct{ ID string }
+	}
+	json.Unmarshal([]byte(call(m.overview, "/sales/overview", "", 200)), &home)
+	if home.Balance != 502 || home.Latest == nil || home.Latest.ID != id {
+		t.Fatal(home)
+	}
+	actor = "other"
+	json.Unmarshal([]byte(call(m.overview, "/sales/overview", "", 200)), &home)
+	if home.Latest != nil {
+		t.Fatal("another user's contract")
+	}
+	actor = "test"
+	call(m.overviewCash, "/sales/overview-cash", "", 200)
+	call(m.dueToday, "/sales/due-today", "", 200)
+	if !strings.Contains(call(m.paymentSearch, "/sales/payment-search?search=501", "", 200), id) {
+		t.Fatal("missing payment")
+	}
+	if _, err = db.Exec(`
+CREATE TABLE people.comments(id uuid default gen_random_uuid(),subject_id uuid,body text,author_name text,created_at timestamptz default now());
+CREATE TABLE sales.comments(LIKE people.comments INCLUDING DEFAULTS);
+INSERT INTO people.comments(subject_id,body) SELECT id,'example note' FROM people.clients;
+INSERT INTO sales.comments(subject_id,body) SELECT id,'example note' FROM sales.contracts;
+INSERT INTO sales.investors(investor_kind,person_id,nickname) SELECT 'person',person_id,'Demo investor' FROM people.clients;
+INSERT INTO people.documents(person_id,kind,series,number,author,issuer) SELECT person_id,'Паспорт','11 22','678912','test','' FROM people.clients;`); err != nil {
+		t.Fatal(err)
+	}
+	search := func(body string, status int) string {
+		return call(m.globalSearch, "/sales/global-search", body, status)
+	}
+	for term, kind := range map[string]string{
+		"501": "contracts", "Товар": "contracts", "1122 678912": "documents",
+		"example": "clientComments", "note": "contractComments", "Клиент": "payments",
+		"Поручитель": "guarantors", "№501": "cash", "investor": "investors", "Тест Клиент": "clients",
+	} {
+		raw := search(`{"search":"`+term+`"}`, 200)
+		if !strings.Contains(raw, `"kind":"`+kind+`"`) || strings.Contains(raw, "678912") {
+			t.Fatal(term, raw)
+		}
+	}
+	auth := m.host.Authorize
+	m.host.Authorize = func(_ context.Context, policy sdk.Policy, _ sdk.Attributes) bool {
+		return len(policy.Rules) == 1 && policy.Rules[0] == "people.read"
+	}
+	search(`{"search":"1122","kind":"documents"}`, 403)
+	if raw := search(`{"search":"example"}`, 200); strings.Contains(raw, "contractComments") || !strings.Contains(raw, "clientComments") {
+		t.Fatal(raw)
+	}
+	m.host.Authorize = auth
 	var advance struct {
 		Extra         sdk.ExtraFields
 		Paid, Balance int

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"waypay_dedicated/internal/comments"
 	"waypay_dedicated/internal/httpapi"
 	"waypay_dedicated/internal/modules/checks"
 	"waypay_dedicated/internal/rbac"
@@ -54,6 +55,7 @@ type module struct{ host *sdk.Context }
 func New() sdk.Module { return &module{} }
 func (*module) Manifest() sdk.Manifest {
 	return sdk.Manifest{Name: "sales", Version: "1.0.0", DependsOn: []string{"people", "workspace"}, Permissions: []sdk.Permission{
+		{Key: "sales.comment", Description: "Добавление комментариев к договорам"},
 		{Key: "sales.read", Description: "Рассрочки, цены закупки и графики"},
 		{Key: "sales.create", Description: "Оформление рассрочки"},
 		{Key: "sales.settings", Description: "Настройка нумерации договоров"},
@@ -92,11 +94,17 @@ func (m *module) Register(c *sdk.Context) error {
 			return err
 		}
 	}
+	if err := comments.Contracts(c); err != nil {
+		return err
+	}
 	for _, a := range []struct {
 		method, path string
 		rules        []string
 		fn           http.HandlerFunc
 	}{
+		{"GET", "/sales/overview", nil, m.overview},
+		{"GET", "/sales/due-today", nil, m.dueToday},
+		{"GET", "/sales/payment-search", nil, m.paymentSearch},
 		{"GET", "/sales/stages", nil, m.stageOptions},
 		{"PUT", "/sales/{id}/stage", []string{"sales.create"}, m.changeStage},
 		{"GET", "/sales/payment-methods", []string{"sales.pay"}, m.listMethods},
@@ -116,6 +124,10 @@ func (m *module) Register(c *sdk.Context) error {
 		}}); err != nil {
 			return err
 		}
+	}
+	// Each search source enforces its own permissions before inclusion in the query.
+	if err := c.RegisterRoute(sdk.Route{Method: "POST", Path: "/sales/global-search", Handler: m.globalSearch}); err != nil {
+		return err
 	}
 	return m.registerCash(c)
 }
@@ -161,7 +173,7 @@ func (m *module) list(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	filter := q.Get("filter")
 	switch filter {
-	case "", "all", "mine", "overdue", "archive", "terminated":
+	case "", "all", "mine", "overdue", "archive", "terminated", "client_history":
 	default:
 		httpapi.WriteError(w, 400, "Неизвестный фильтр рассрочек")
 		return
@@ -171,6 +183,7 @@ func (m *module) list(w http.ResponseWriter, r *http.Request) {
  SELECT s.*,coalesce((SELECT jsonb_object_agg(module,to_jsonb(x)-'contract_id'-'module') FROM sales.current_stages x WHERE x.contract_id=s.id AND module=ANY($8::text[])),'{}') stages FROM sales.funded_contracts s WHERE
  ($9='' OR EXISTS(SELECT FROM sales.current_stages x WHERE x.contract_id=s.id AND x.module=ANY($8::text[]) AND x.module||':'||x.code=$9)) AND
  CASE $5::text
+ WHEN 'client_history' THEN $2<>''
  WHEN 'terminated' THEN terminated_at IS NOT NULL
  WHEN 'archive' THEN terminated_at IS NULL AND balance=0
  WHEN 'mine' THEN terminated_at IS NULL AND balance>0 AND author=$6
@@ -183,18 +196,50 @@ func (m *module) list(w http.ResponseWriter, r *http.Request) {
  FROM (SELECT * FROM matches ORDER BY number DESC LIMIT $3 OFFSET $4)t`, strings.TrimSpace(q.Get("search")), q.Get("client"), p.Limit, p.Offset, filter, actor, q.Get("favorite") == "true", m.stageModules(), q.Get("stage"))
 }
 func (m *module) detail(w http.ResponseWriter, r *http.Request) {
+	const relatedRows = `coalesce((SELECT json_agg(x ORDER BY number DESC) FROM (
+ SELECT id,number,signed,balance,overdue FROM sales.summary WHERE client_id=s.client_id AND id<>s.id ORDER BY number DESC LIMIT $3 OFFSET $4
+ ) x),'[]')`
+	const adjustmentRows = `coalesce((SELECT json_agg(x ORDER BY changed_at DESC,num,module,revision DESC) FROM (
+ SELECT a.module||':'||a.revision||':'||a.num AS id,a.num,a.delta,a.reason,h.actor,h.changed_at,a.module,a.revision
+ FROM sales.adjustments a JOIN sales.stage_history h USING(contract_id,module,revision)
+ WHERE a.contract_id=s.id ORDER BY h.changed_at DESC,a.num,a.module,a.revision DESC LIMIT $3 OFFSET $4
+ ) x),'[]')`
+	const adjustmentTotal = `(SELECT count(*) FROM sales.adjustments WHERE contract_id=s.id)`
+	const paymentRows = `coalesce((SELECT json_agg(json_build_object('id',request_key,'account',(SELECT a.name FROM sales.cash_operations o JOIN sales.investor_names a ON a.account_id=o.to_account_id WHERE o.id=request_key),'reversed',(SELECT json_build_object('date',occurred_on,'memo',memo,'author',author) FROM sales.cash_operations WHERE reversal_of=request_key),'method',method,'extra',extra,'method_label',method_label,'note',note,'is_initial',is_initial,'paid_on',paid_on,'amount',amount,'author',author,'recorded_at',recorded_at) ORDER BY paid_on DESC,recorded_at DESC,request_key DESC)
+ FROM (SELECT * FROM sales.payments WHERE contract_id=s.id ORDER BY paid_on DESC,recorded_at DESC,request_key DESC LIMIT $3 OFFSET $4) x),'[]')`
+	q := r.URL.Query()
+	id, terminated := r.PathValue("id"), q.Get("filter") == "terminated"
+	page := httpapi.ParsePage(r, 30, 100)
+	const source = ` FROM sales.funded_contracts s WHERE id=$1 AND (terminated_at IS NOT NULL)=$2`
+	switch q.Get("collection") {
+	case "adjustments":
+		m.query(w, r, `SELECT json_build_object('total',`+adjustmentTotal+`,'items',`+adjustmentRows+`)`+source, id, terminated, page.Limit, page.Offset)
+		return
+	case "payments":
+		m.query(w, r, `SELECT json_build_object('total',(SELECT count(*) FROM sales.payments WHERE contract_id=s.id),'items',`+paymentRows+`)`+source, id, terminated, page.Limit, page.Offset)
+		return
+	case "related":
+		m.query(w, r, `SELECT json_build_object('total',(SELECT count(*) FROM sales.summary WHERE client_id=s.client_id AND id<>s.id),'items',`+relatedRows+`)`+source, id, terminated, page.Limit, page.Offset)
+		return
+	}
+	// Preserve full arrays for existing callers that do not request pagination.
+	var limit any
+	if q.Has("limit") {
+		limit = page.Limit
+	}
+
 	m.query(w, r, `SELECT to_jsonb(s)||jsonb_build_object(
- 'stages',coalesce((SELECT jsonb_object_agg(module,to_jsonb(x)-'contract_id'-'module') FROM sales.current_stages x WHERE x.contract_id=s.id AND module=ANY($3::text[])),'{}'),
+ 'stages',coalesce((SELECT jsonb_object_agg(module,to_jsonb(x)-'contract_id'-'module') FROM sales.current_stages x WHERE x.contract_id=s.id AND module=ANY($5::text[])),'{}'),
  'extra',(SELECT extra FROM sales.contracts WHERE id=s.id),
  'person_id',(SELECT person_id FROM people.clients WHERE id=s.client_id),
- 'related',coalesce((SELECT json_agg(json_build_object('id',r.id,'number',r.number,'signed',r.signed,'balance',r.balance,'overdue',r.overdue) ORDER BY r.number DESC) FROM sales.summary r WHERE r.client_id=s.client_id AND r.id<>s.id),'[]'),
- 'adjustments',coalesce((SELECT json_agg(json_build_object('num',a.num,'delta',a.delta,'reason',a.reason,'actor',h.actor,'changed_at',h.changed_at,'module',a.module) ORDER BY h.changed_at DESC,a.num) FROM sales.adjustments a JOIN sales.stage_history h USING(contract_id,module,revision) WHERE a.contract_id=s.id),'[]'),
- 'payments',coalesce((SELECT json_agg(json_build_object('id',request_key,'account',(SELECT a.name FROM sales.cash_operations o JOIN sales.investor_names a ON a.account_id=o.to_account_id WHERE o.id=request_key),'reversed',(SELECT json_build_object('date',occurred_on,'memo',memo,'author',author) FROM sales.cash_operations WHERE reversal_of=request_key),'method',method,'extra',extra,'method_label',method_label,'note',note,'is_initial',is_initial,'paid_on',paid_on,'amount',amount,'author',author,'recorded_at',recorded_at) ORDER BY paid_on DESC,recorded_at DESC) FROM sales.payments WHERE contract_id=s.id),'[]'),
+ 'related',`+relatedRows+`, 'related_total',(SELECT count(*) FROM sales.summary WHERE client_id=s.client_id AND id<>s.id),
+ 'adjustments',`+adjustmentRows+`, 'adjustments_total',`+adjustmentTotal+`,
+ 'payments',`+paymentRows+`, 'payments_total',(SELECT count(*) FROM sales.payments WHERE contract_id=s.id),
  'items',(SELECT json_agg(i ORDER BY position) FROM sales.items i WHERE contract_id=s.id),
  'lines',(SELECT json_agg(to_jsonb(l)||jsonb_build_object('note',coalesce(n.note,'')) ORDER BY l.num)
  FROM sales.effective_schedule l LEFT JOIN sales.schedule_notes n USING(contract_id,num) WHERE l.contract_id=s.id),
  'guarantors',coalesce((SELECT json_agg(g ORDER BY name) FROM sales.guarantors g WHERE contract_id=s.id),'[]'))
- FROM sales.funded_contracts s WHERE id=$1 AND (terminated_at IS NOT NULL)=$2`, r.PathValue("id"), r.URL.Query().Get("filter") == "terminated", m.stageModules())
+`+source, id, terminated, limit, page.Offset, m.stageModules())
 }
 func (m *module) calculate(ctx context.Context, t terms) (plan, error) {
 	var disabled []string
@@ -305,7 +350,7 @@ func (m *module) sale(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var customer, person string
-	err = tx.QueryRowContext(ctx, `SELECT concat_ws(' ',last_name,first_name,nullif(middle_name,'')),p.id FROM people.clients c JOIN people.persons p ON p.id=c.person_id WHERE c.id=$1 AND c.state='active' AND NOT p.archived FOR SHARE OF c,p`, s.Client).Scan(&customer, &person)
+	err = tx.QueryRowContext(ctx, `SELECT concat_ws(' ',last_name,first_name,nullif(middle_name,'')),p.id FROM people.clients c JOIN people.persons p ON p.id=c.person_id WHERE c.id=$1 AND c.state<>'archived' AND NOT p.archived FOR SHARE OF c,p`, s.Client).Scan(&customer, &person)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpapi.WriteError(w, 422, "Выберите активного клиента")
 		return
