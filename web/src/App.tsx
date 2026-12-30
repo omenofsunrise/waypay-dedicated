@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import {
   ArrowRight,
+  HandCoins,
   LayoutGrid,
   ContactRound,
   ShoppingBag,
@@ -13,6 +14,7 @@ import {
   Box,
 } from 'lucide-react'
 import { Settings } from './Settings'
+import { Investors } from './Investors'
 import { Sales } from './Sales'
 import logo from './waypay.svg'
 import {
@@ -123,6 +125,8 @@ function Shell({ user }: { user: User }) {
     reload()
   }
   const pages = plugins.list.filter((p) => p.views.page)
+  const canNumber = can('sales.read') && can('sales.settings')
+  const showPlugins = !canNumber || hash === 'plugins' || hash === 'settings/plugins'
   const sections = [
     ...(can('sales.read')
       ? [
@@ -144,6 +148,7 @@ function Shell({ user }: { user: User }) {
           },
         ]
       : []),
+    ...(can('sales.investors') ? [{ id: 'investors', title: 'Инвесторы', icon: HandCoins, detail: 'Капитал и история долей' }] : []),
     ...(can('employees.read')
       ? [
           {
@@ -155,17 +160,11 @@ function Shell({ user }: { user: User }) {
         ]
       : []),
     {
-      id: 'plugins',
-      title: 'Расширения',
-      icon: Blocks,
-      detail: 'Настройка модулей',
-    },
-    ...(can('sales.read') && can('sales.settings') ? [{
       id: 'settings',
       title: 'Настройки',
       icon: Settings2,
-      detail: 'Общие настройки и нумерация договоров',
-    }] : []),
+      detail: canNumber ? 'Нумерация договоров и расширения' : 'Расширения',
+    },
     ...pages.map((p) => ({
       id: 'module/' + p.plugin.id,
       title: p.plugin.ui.title,
@@ -181,6 +180,7 @@ function Shell({ user }: { user: User }) {
     nav.find(
       (x) =>
         x.id === hash ||
+        (x.id === 'settings' && ['plugins', 'settings/plugins'].includes(hash)) ||
         (['clients', 'sales'].includes(x.id) && hash.startsWith(x.id + '/')),
     ) || nav[0]!
   const extension = pages.find((p) => 'module/' + p.plugin.id === current.id)
@@ -261,11 +261,21 @@ function Shell({ user }: { user: User }) {
             </footer>
           </Page>
         )}
-        {current.id === 'settings' && <Page route="settings" data={{ hash }}><Settings /></Page>}
+        {current.id === 'settings' && <>
+          {canNumber && (
+            <div className="settings-links" role="navigation" aria-label="Разделы настроек">
+              <a href="#settings" aria-current={!showPlugins ? 'page' : undefined}><Settings2 />Общие</a>
+              <a href="#settings/plugins" aria-current={showPlugins ? 'page' : undefined}><Blocks />Расширения</a>
+            </div>
+          )}
+          {showPlugins
+            ? <Page route="plugins" data={{ hash }}><Plugins error={plugins.error} /></Page>
+            : <Page route="settings" data={{ hash }}><Settings /></Page>}
+        </>}
         {current.id === 'sales' && <Page route="sales" data={{ hash }}><Sales path={hash.slice(6)} /></Page>}
         {current.id === 'clients' && <Page route="clients" data={{ hash }}><Clients id={hash.split('/')[1] || ''} /></Page>}
+        {current.id === 'investors' && <Page route="investors" data={{ hash }}><Investors /></Page>}
         {current.id === 'employees' && <Employees />}
-        {current.id === 'plugins' && <Page route="plugins" data={{ hash }}><Plugins error={plugins.error} /></Page>}
         {extension && <Slots list={[extension]} slot="page" />}
       </main>
       {modal && <Dialog action={modal} close={() => open(undefined)} />}

@@ -148,6 +148,8 @@
   background: white;
 }
 .method-options {
+  max-height: min(45vh, 280px);
+  overflow-y: auto;
   position: absolute;
   top: calc(100% + 7px);
   inset-inline: 0;
@@ -223,4 +225,48 @@
   .deal-goods { grid-template-columns: minmax(0, 1fr); }
   .goods-heading h2 { font-size: 18px; }
   .goods-list .goods-breakdown { column-gap: 22px; }
+}
+.original-due { display: block; color: var(--muted); font-weight: 400; }
+
+dialog.termination {
+  padding: clamp(18px, 5vw, 28px);
+  border: none;
+  box-shadow: 0 24px 80px #11182738;
+}
+.termination::backdrop {
+  background: #101c2c75;
+  backdrop-filter: blur(3px);
+}
+.termination-heading, .termination-buttons {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.termination-heading > svg {
+  flex: none;
+  width: 46px;
+  height: 46px;
+  padding: 11px;
+  border-radius: 14px;
+  background: #fef2f2;
+  color: #b91c1c;
+}
+.termination-heading h2 {
+  margin: 0 0 3px;
+  font-size: 20px;
+  line-height: 1.3;
+}
+#termination-effects {
+  margin: 22px 0;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--paper);
+  color: var(--text);
+  font-size: 15px;
+}
+#termination-effects p { margin: 0 0 8px; }
+#termination-effects > strong { color: #b91c1c; }
+.termination-buttons { justify-content: flex-end; }
+@media (max-width: 430px) {
+  .termination-buttons { flex-direction: column; align-items: stretch; }
 }

@@ -1,6 +1,8 @@
+import { Reverse } from './CashFields'
+import { Page } from './Parts'
 import { useState } from 'react'
 import { api, date, message, money } from './api'
-import { useWorkspace } from './model'
+import { useColumns, useWorkspace } from './model'
 import type { Contract } from './Sales'
 import type { scheduleRows } from './schedule-rows'
 
@@ -89,37 +91,68 @@ export function PaymentTables({ sale, rows, actor }: {
   rows: ReturnType<typeof scheduleRows>
   actor: (id: string) => string
 }) {
+  const payments = useColumns('payments')
+  const schedule = useColumns('schedule')
   return (
     <>
       <section className="card padded">
         <h2>Полученные платежи</h2>
         {!sale.payments.length ? <small>Оплат пока нет</small> : (
           <table className="deal-table">
-            <thead><tr><th>Дата</th><th>Сумма</th><th>Способ оплаты</th><th>Платёж принял</th><th>Заметка</th></tr></thead>
+            <thead><tr><th>Дата</th><th>Сумма</th><th>Способ оплаты</th><th>Платёж принял</th><th>Заметка</th>{payments.map(l => <th key={l.route}>{l.column?.label}</th>)}</tr></thead>
             <tbody>{sale.payments.map(p => (
-              <tr key={p.recorded_at}>
+              <tr key={p.id} className={p.reversed ? 'reversed-payment' : undefined}>
                 <td data-label="Дата">{date(p.paid_on)}</td>
-                <td data-label="Сумма">{money(p.amount)}{p.is_initial && <small>Аванс</small>}</td>
-                <td data-label="Способ оплаты">{methods[p.method] || 'Не указан'}</td>
+                <td data-label="Сумма">{money(p.amount)}{p.is_initial && <small>Аванс</small>}
+                  {p.reversed ? <small>Отменён {date(p.reversed.date)} · {actor(p.reversed.author)} · {p.reversed.memo}</small> :
+                    <Reverse payment id={p.id} amount={p.amount} paidOn={p.paid_on} closed={!sale.balance && !sale.terminated_at} />}</td>
+                <td data-label="Способ оплаты">
+                  <Page route="payment.history" data={{ sale, payment: p }}>
+                    {p.method_label || methods[p.method] || 'Не указан'}
+                  </Page>
+                  <small>{p.account}</small>
+                </td>
                 <td data-label="Платёж принял">{actor(p.author)}</td>
-                <td data-label="Заметка">{p.note || '—'}</td>
+                <td data-label="Заметка">{p.note || '—'}<Page route="payment.actions" data={{ sale, payment: p }} /></td>
+                {payments.map(l => <td key={l.route} data-label={l.column?.label}><Page route={l.route} data={{ sale, payment: p }} /></td>)}
               </tr>
             ))}</tbody>
           </table>
         )}
       </section>
+      {!!sale.adjustments?.length && (
+        <section className="card padded">
+          <h2>Корректировки долга</h2>
+          <p>По договору {money(sale.original_total ?? sale.total)} · После изменений {money(sale.total)}</p>
+          <table className="deal-table">
+            <thead><tr><th>Дата</th><th>Основание</th><th>Платёж</th><th>Изменение</th><th>Сотрудник</th></tr></thead>
+            <tbody>{sale.adjustments.map(a => (
+              <tr key={a.module + a.changed_at + a.num}>
+                <td data-label="Дата">{new Date(a.changed_at).toLocaleDateString('ru-RU', { timeZone: 'Europe/Moscow' })}</td>
+                <td data-label="Основание">{a.reason}</td>
+                <td data-label="Платёж">№{a.num}</td>
+                <td data-label="Изменение">{a.delta > 0 ? '+' : ''}{money(a.delta)}</td>
+                <td data-label="Сотрудник">{actor(a.actor)}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </section>
+      )}
       <section className="card padded">
         <h2>График платежей</h2>
         <table className="deal-table">
-          <thead><tr><th>Примечание</th><th>Дата</th><th>Сумма</th><th>Заметка</th></tr></thead>
+          <thead><tr><th>Примечание</th><th>Дата</th><th>Сумма</th><th>Заметка</th>{schedule.map(l => <th key={l.route}>{l.column?.label}</th>)}</tr></thead>
           <tbody>{rows.map(row => (
             <tr key={row.num} className={row.days ? 'late' : ''}>
               <td data-label="Примечание">{row.num ? 'Платёж №' + row.num : 'Аванс'}</td>
-              <td data-label="Дата">{date(row.due)}</td>
+              <td data-label="Дата">{date(row.due)}{row.original_due && row.original_due !== row.due && <small className="original-due">Было {date(row.original_due)}</small>}</td>
               <td data-label="Сумма">{money(row.amount)}
+                {row.original_amount !== undefined && row.original_amount !== row.amount && <small>Было {money(row.original_amount)}</small>}
+                {row.covered > 0 && row.num > 0 && <small>Внесено {money(row.covered)}</small>}
                 {row.days > 0 && <small>Просрочено {money(row.amount - row.covered)}</small>}
               </td>
               <td data-label="Заметка"><ScheduleNote sale={sale} num={row.num} note={row.note} /></td>
+              {schedule.map(l => <td key={l.route} data-label={l.column?.label}><Page route={l.route} data={{ sale, row }} /></td>)}
             </tr>
           ))}</tbody>
         </table>

@@ -124,6 +124,9 @@ export function DateInput({
       </button>
       {view && createPortal(
         <dialog className="date-popup" ref={popup} id={id} aria-label="Выбор даты"
+          // Portal events bubble through React to the draft form. A render between
+          // input and change resets the controlled month and year selects.
+          onInput={e => e.stopPropagation()}
           onClose={() => setView('')}
           onClick={e => {
             if (e.target === e.currentTarget) popup.current?.close()

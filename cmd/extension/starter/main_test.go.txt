@@ -1,0 +1,15 @@
+package main
+
+import (
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestHello(t *testing.T) {
+	w := httptest.NewRecorder()
+	routes().ServeHTTP(w, httptest.NewRequest("GET", "/http/hello/WayPay", nil))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "WayPay") {
+		t.Fatal(w.Body.String())
+	}
+}

@@ -12,7 +12,6 @@ import (
 	"sort"
 	"strings"
 
-	"waypay_dedicated/internal/background"
 	"waypay_dedicated/internal/migrator"
 	"waypay_dedicated/internal/rbac"
 	"waypay_dedicated/sdk"
@@ -133,7 +132,15 @@ func (k *Kernel) LoadAll(modules []sdk.Module) error {
 			return nil
 		}
 		ctx := &sdk.Context{
-			DB: k.db, Authorize: k.rbac.Authorize,
+			ContractStages: func() map[string]map[string]sdk.ContractStage {
+				stages := map[string]map[string]sdk.ContractStage{}
+				for _, module := range k.extensions {
+					if len(module.ContractStages) > 0 {
+						stages[module.Name] = module.ContractStages
+					}
+				}
+				return stages
+			}, PaymentMethods: k.paymentMethods, DB: k.db, Authorize: k.rbac.Authorize,
 			Log:        k.log,
 			Migrations: migrations,
 			Permissions: func() []sdk.Permission {
@@ -243,7 +250,7 @@ func (k *Kernel) LoadAll(modules []sdk.Module) error {
 				if owner, ok := sdk.EventOwner(event); !ok || owner != name {
 					return fmt.Errorf("module %s cannot publish event %q", name, event)
 				}
-				return background.Publish(ctx, tx, event, payload)
+				return k.publish(ctx, tx, event, payload)
 			},
 			RegisterSubscription: func(sub sdk.Subscription) (err error) {
 				defer func() { recordError(err) }()

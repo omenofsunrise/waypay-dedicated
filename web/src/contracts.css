@@ -142,3 +142,6 @@ button.contract-star {
   .contract-progress, .contract-balance span:last-child { grid-column: 1 / -1; }
   .contract-balance strong { font-size: 18px; }
 }
+.contract-heading .extension-action { z-index: 1; }
+.contract-stage { display: inline-block; font-size: 13px; font-weight: 650; color: #51409d; background: #f0edff; padding: 4px 10px; border-radius: 12px; }
+.contract-tools .stage-filter { width: auto; max-width: 100%; }

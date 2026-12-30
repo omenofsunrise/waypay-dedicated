@@ -12,7 +12,11 @@
     "permission": "sales.read",
     "rpc": { "normalize": "sales.read" }
   },
+  "routes": [
+    { "method": "POST", "path": "/normalize", "permission": "sales.read" }
+  ],
   "hooks": [
+    { "point": "sales.v1.BeforePricing", "name": "discount", "order": 10, "on_error": "abort" },
     { "point": "sales.v1.BeforeCheckContract", "name": "validate", "order": 10, "on_error": "abort" }
   ]
 }

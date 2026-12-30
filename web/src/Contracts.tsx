@@ -6,13 +6,18 @@ import { Title, Wait, Page } from './Parts'
 import './contracts.css'
 
 export type Summary = {
+  stages?: Record<string, { code: string; label: string; revision: number; actor: string; changed_at: string }>
   id: string
   number: number
+  investor_id: string
+  investor_name: string
   customer: string
   signed: string
   goods: string
   cost: number
+  initial_paid: number
   initial: number
+  original_total?: number
   total: number
   paid: number
   balance: number
@@ -53,8 +58,8 @@ export function Favorite({ sale, updated }: { sale: Summary; updated: () => void
 function Card({ sale: s, href, updated }: { sale: Summary; href: string; updated: () => void }) {
   const status = s.terminated_at ? 'Расторгнут' : !s.balance ? 'Закрыт' : s.overdue ? 'Просрочка' : 'Активный'
   const metrics = [
-    ['Стоимость', s.cost], ['Аванс', s.initial], ['Начислено', s.total - s.initial],
-    ['Уплачено', Math.max(0, s.paid - s.initial)],
+    ['Стоимость', s.cost], ['Аванс', s.initial_paid], ['Начислено', s.total - s.initial],
+    ['Уплачено', Math.max(0, s.paid - s.initial_paid)],
   ] as const
   return (
     <article className="card contract-card" data-status={status}>
@@ -63,11 +68,15 @@ function Card({ sale: s, href, updated }: { sale: Summary; href: string; updated
           <a href={href}>{s.customer}</a>
           {!s.terminated_at && <Favorite sale={s} updated={updated} />}
           <span className="contract-status">{status}</span>
+          {Object.entries(s.stages ?? {}).map(([module, stage]) =>
+            <span className="contract-stage" key={module} title={module}>{stage.label}</span>)}
+          <Page route="contract.card.actions" data={s} />
         </div>
         <div className="contract-meta">
           <span>№{s.number}</span>
           <span><CalendarDays />{date(s.signed)}</span>
           <span>{s.goods}</span>
+          <span>Инвестор · {s.investor_name}</span>
         </div>
         {s.terminated_at ? (
           <small>Расторгнут {terminationDate(s.terminated_at)} · Исключён из расчётов</small>
@@ -77,7 +86,7 @@ function Card({ sale: s, href, updated }: { sale: Summary; href: string; updated
               <div key={label}>
                 <dt>{label}</dt>
                 <dd>{money(amount)}</dd>
-                {label === 'Аванс' && s.paid < s.initial && <small>Не внесено {money(s.initial - s.paid)}</small>}
+                {label === 'Аванс' && s.initial_paid < s.initial && <small>Не внесено {money(s.initial - s.initial_paid)}</small>}
               </div>
             ))}
           </dl>
@@ -88,7 +97,7 @@ function Card({ sale: s, href, updated }: { sale: Summary; href: string; updated
           <span>Остаток</span>
           <strong>{money(s.balance)}</strong>
           <div className="contract-progress" aria-hidden="true">
-            <div style={{ width: (100 * s.paid / s.total) + '%' }} />
+            <div style={{ width: (s.total ? 100 * s.paid / s.total : 100) + '%' }} />
           </div>
           <span className={s.overdue ? 'arrears' : ''}>Долг <b>{money(s.overdue)}</b></span>
         </div>
@@ -105,7 +114,9 @@ export function Register({ query, create }: { query: URLSearchParams; create: bo
   const favorite = filter !== 'terminated' && query.get('favorite') === 'true'
   const [search, setSearch] = useState(query.get('search') || '')
   const offset = Math.max(0, Number(query.get('offset')) || 0)
-  const params = new URLSearchParams({ client, filter, search, favorite: String(favorite) })
+  const stage = query.get('stage') || ''
+  const stages = useData<{items: {value: string; label: string}[]}>('/sales/stages', revision)
+  const params = new URLSearchParams({ client, filter, search, favorite: String(favorite), stage })
   function link(tab: string, starred: boolean, start = 0) {
     const next = new URLSearchParams(params)
     next.set('filter', tab)
@@ -135,6 +146,16 @@ export function Register({ query, create }: { query: URLSearchParams; create: bo
             </a>
           )}
         </div>
+        {(stage || !!stages.data?.items.length) && (
+          <select className="stage-filter" aria-label="Статус расширения" value={stage} onChange={event => {
+            params.set('stage', event.target.value)
+            location.hash = link(filter, favorite)
+          }}>
+            <option value="">Все статусы расширений</option>
+            {stage && !stages.data?.items.some(item => item.value === stage) && <option value={stage}>{stage}</option>}
+            {stages.data?.items.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
+          </select>
+        )}
         <label className="contract-search">
           <Search />
           <input type="search" aria-label="Поиск рассрочек" placeholder="Клиент, товар или номер"

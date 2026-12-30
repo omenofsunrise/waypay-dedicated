@@ -15,6 +15,8 @@ import (
 const formatVersion = 1
 
 var (
+	paymentCode    = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,47}$`)
+	functionName   = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
 	hookPoint      = regexp.MustCompile(`^(.+)\.v[0-9]+\.[a-zA-Z][a-zA-Z0-9]*$`)
 	identifier     = regexp.MustCompile(`^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)*$`)
 	versionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+($|[-+])`)
@@ -88,22 +90,28 @@ func (m Manifest) uiFiles() []string {
 }
 
 type Manifest struct {
-	Roles         []string                  `json:"roles,omitempty"`
-	Rules         []sdk.Permission          `json:"rules,omitempty"`
-	UI            *UI                       `json:"ui,omitempty"`
-	Format        int                       `json:"format"`
-	ID            string                    `json:"id"`
-	Version       string                    `json:"version"`
-	KernelAPI     string                    `json:"kernel_api"`
-	Platform      Platform                  `json:"platform"`
-	Requires      map[string]string         `json:"requires"`
-	Conflicts     map[string]string         `json:"conflicts"`
-	Hooks         []HookDeclaration         `json:"hooks,omitempty"`
-	Subscriptions []SubscriptionDeclaration `json:"subscriptions,omitempty"`
-	Workers       []WorkerDeclaration       `json:"workers,omitempty"`
-	Permissions   []string                  `json:"permissions"`
-	Migrations    []Migration               `json:"migrations"`
-	Files         map[string]string         `json:"files,omitempty"`
+	Automations    map[string]Automation        `json:"automations,omitempty"`
+	Entities       map[string]Entity            `json:"entities,omitempty"`
+	ContractStages map[string]sdk.ContractStage `json:"contract_stages,omitempty"`
+	PaymentMethods map[string]string            `json:"payment_methods,omitempty"`
+	Transactions   map[string]string            `json:"transactions,omitempty"`
+	Routes         []HTTPRoute                  `json:"routes,omitempty"`
+	Roles          []string                     `json:"roles,omitempty"`
+	Rules          []sdk.Permission             `json:"rules,omitempty"`
+	UI             *UI                          `json:"ui,omitempty"`
+	Format         int                          `json:"format"`
+	ID             string                       `json:"id"`
+	Version        string                       `json:"version"`
+	KernelAPI      string                       `json:"kernel_api"`
+	Platform       Platform                     `json:"platform"`
+	Requires       map[string]string            `json:"requires"`
+	Conflicts      map[string]string            `json:"conflicts"`
+	Hooks          []HookDeclaration            `json:"hooks,omitempty"`
+	Subscriptions  []SubscriptionDeclaration    `json:"subscriptions,omitempty"`
+	Workers        []WorkerDeclaration          `json:"workers,omitempty"`
+	Permissions    []string                     `json:"permissions"`
+	Migrations     []Migration                  `json:"migrations"`
+	Files          map[string]string            `json:"files,omitempty"`
 }
 
 func validVersion(version string) bool {
@@ -178,6 +186,65 @@ func (m Manifest) validate() error {
 		permissions[permission] = true
 	}
 
+	if err := m.validateEntities(permissions); err != nil {
+		return err
+	}
+	if len(m.ContractStages) > 0 {
+		if !permissions["sales.create"] {
+			return fmt.Errorf("contract stages require sales.create")
+		}
+		reachable := map[string]bool{"": true}
+		for code, stage := range m.ContractStages {
+			if stage.Permission != "" && !permissions[stage.Permission] {
+				return fmt.Errorf("undeclared stage permission %q", stage.Permission)
+			}
+			if !paymentCode.MatchString(code) || strings.TrimSpace(stage.Label) == "" || len([]rune(stage.Label)) > 100 || strings.ContainsRune(stage.Label, 0) {
+				return fmt.Errorf("invalid contract stage %q", code)
+			}
+			for _, from := range stage.From {
+				if _, ok := m.ContractStages[from]; from == code || (from != "" && !ok) {
+					return fmt.Errorf("invalid transition %q to %q", from, code)
+				}
+			}
+		}
+		for changed := true; changed; {
+			changed = false
+			for code, stage := range m.ContractStages {
+				if reachable[code] {
+					continue
+				}
+				for _, from := range stage.From {
+					if reachable[from] {
+						reachable[code] = true
+						changed = true
+						break
+					}
+				}
+			}
+		}
+		if len(reachable) != len(m.ContractStages)+1 {
+			return fmt.Errorf("unreachable contract stage")
+		}
+	}
+	if len(m.ContractStages) > 0 || len(m.PaymentMethods) > 0 || len(m.Transactions) > 0 {
+		if _, ok := m.Requires["sales"]; !ok || len(m.ID) > 59 {
+			return fmt.Errorf("payment methods and transactions require sales and a module ID up to 59 bytes")
+		}
+	}
+	for code, label := range m.PaymentMethods {
+		if !permissions["sales.pay"] || !paymentCode.MatchString(code) || strings.TrimSpace(label) == "" || len([]rune(label)) > 100 || strings.ContainsRune(label, 0) {
+			return fmt.Errorf("invalid payment method or missing sales.pay: %s", code)
+		}
+	}
+	for event, fn := range m.Transactions {
+		needed := map[string]string{"sales.cash.v1": "sales.cash", "sales.stage.v1": "sales.create", "sales.created.v1": "sales.create", "sales.payment.v1": "sales.pay", "sales.terminated.v1": "sales.terminate"}[event]
+		if needed == "" || !permissions[needed] || !functionName.MatchString(fn) || len(m.Migrations) == 0 {
+			return fmt.Errorf("invalid transaction handler, missing permission or migration: %s", event)
+		}
+	}
+	if err := validateRoutes(m.Routes, permissions); err != nil {
+		return err
+	}
 	if ui := m.UI; ui != nil {
 		if (ui.API != 1 && ui.API != 2) || (ui.API == 1 && len(ui.RPC) > 0) || !permissions[ui.Permission] || strings.TrimSpace(ui.Title) == "" || len(ui.Title) > 180 || len(ui.Settings) > 20 {
 			return fmt.Errorf("invalid UI, expected api 1 or 2 (RPC requires 2) and a requested permission")
@@ -227,6 +294,9 @@ func (m Manifest) validate() error {
 		workers[worker.Name] = true
 	}
 
+	if err := m.validateAutomations(subscriptions, workers); err != nil {
+		return err
+	}
 	versions := make(map[int]bool)
 	paths := make(map[string]bool)
 	for _, migration := range m.Migrations {
@@ -303,3 +373,5 @@ func (m Manifest) validateAccess() error {
 	}
 	return nil
 }
+
+func (m Manifest) Validate() error { return m.validate() }

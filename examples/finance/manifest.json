@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "id": "finance",
+  "version": "0.1.0",
+  "kernel_api": ">=1.0.0 <2.0.0",
+  "platform": { "os": "linux", "arch": "amd64" },
+  "requires": { "workspace": "*", "sales": "*" },
+  "permissions": ["sales.read", "sales.create", "sales.pay"],
+  "ui": { "api": 2, "title": "Корректировки долга", "permission": "sales.read" },
+  "contract_stages": {
+    "fee": { "label": "Начислен штраф", "permission":"sales.pay", "from": [""] },
+    "discount": { "label": "Предоставлена скидка", "permission":"sales.pay", "from": ["", "fee"] },
+    "writeoff": { "label": "Остаток списан", "permission":"sales.pay", "from": ["", "fee", "discount"] }
+  },
+  "payment_methods": { "reverse": "Перевод с конца графика" },
+  "transactions": { "sales.stage.v1": "adjust", "sales.payment.v1":"prioritize" },
+  "migrations": [
+    { "version": 1, "path": "migrations/001_finance.sql", "after": ["sales/12"], "schema_owners": ["sales"] }
+  ]
+}

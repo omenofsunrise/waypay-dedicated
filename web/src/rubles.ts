@@ -31,3 +31,10 @@ export function editRubles(input: HTMLInputElement, previous: string) {
   input.value = formatted
   input.setSelectionRange(caret, caret)
 }
+
+export function rubles(value: string) {
+  const [whole, fraction = ''] = value.replace(/\s/g, '').split(/[.,]/)
+  if (!whole || !/^\d+([,.]\d{1,2})?$/.test(value.replace(/\s/g, '')))
+    throw Error('Введите сумму в рублях, например 1250,50')
+  return Number(whole) * 100 + Number(fraction.padEnd(2, '0'))
+}

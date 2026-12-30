@@ -1,15 +1,27 @@
 import { useId, useState, type KeyboardEvent } from 'react'
-import { ArrowLeftRight, Banknote, Check, ChevronDown } from 'lucide-react'
+import { Page } from './Parts'
+import type { Contract } from './Sales'
+import { useData } from './api'
+import { useWorkspace } from './model'
+import { ArrowLeftRight, Banknote, Check, ChevronDown, Wallet } from 'lucide-react'
 
-const options = [
+const defaults = [
   { value: 'cash', label: 'Наличными', icon: Banknote },
   { value: 'transfer', label: 'Переводом', icon: ArrowLeftRight },
 ]
 
-export function PaymentMethod() {
+export function PaymentMethod({ sale }: { sale: Contract }) {
   const id = useId()
-  const [selected, select] = useState(-1)
-  const [active, highlight] = useState(-1)
+  const { revision, plugins } = useWorkspace()
+  const enabled = plugins.filter(p => p.plugin.enabled).map(p => p.plugin.sha256).join(',')
+  const { data, error } = useData<{items: { value: string; label: string }[]}>('/sales/payment-methods', revision + ':' + enabled)
+  const options = data?.items.map(item => ({
+    ...item, icon: defaults.find(option => option.value === item.value)?.icon ?? Wallet,
+  })) ?? defaults
+  const [value, select] = useState('')
+  const selected = options.findIndex(item => item.value === value)
+  const [index, highlight] = useState(-1)
+  const active = Math.min(index, options.length - 1)
   const [above, flip] = useState(false)
   const open = active >= 0
   const current = options[selected]
@@ -20,9 +32,10 @@ export function PaymentMethod() {
     flip(window.innerHeight - rect.bottom < 44 * options.length + 24 && rect.top > window.innerHeight - rect.bottom)
     button.focus({ preventScroll: true })
     highlight(index)
+    requestAnimationFrame(() => document.getElementById(id + '-' + index)?.scrollIntoView({ block: 'nearest' }))
   }
   function choose(index: number) {
-    select(index)
+    select(options[index]?.value ?? '')
     highlight(-1)
   }
   function navigate(e: KeyboardEvent<HTMLButtonElement>) {
@@ -48,6 +61,7 @@ export function PaymentMethod() {
   }
 
   return (
+    <>
     <div className="payment-choice">
       <label id={id + '-label'} htmlFor={id}>Способ оплаты</label>
       <input type="hidden" name="method" value={current?.value ?? ''} />
@@ -61,6 +75,7 @@ export function PaymentMethod() {
         <span>{current?.label ?? 'Выберите способ'}</span>
         <ChevronDown />
       </button>
+      {error && <small role="alert">Доступны только стандартные способы оплаты</small>}
       {open && (
         <div className={'method-options' + (above ? ' above' : '')} role="listbox"
           id={id + '-list'} aria-labelledby={id + '-label'} onMouseDown={e => e.preventDefault()}>
@@ -74,5 +89,9 @@ export function PaymentMethod() {
         </div>
       )}
     </div>
+    {current?.value.includes(':') && (
+      <Page route={'payment.method.' + current.value.replace(':', '.')} data={sale} />
+    )}
+    </>
   )
 }

@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "id": "holiday",
+  "version": "0.1.0",
+  "kernel_api": ">=1.0.0 <2.0.0",
+  "platform": { "os": "linux", "arch": "amd64" },
+  "requires": { "workspace": "*", "sales": "*" },
+  "permissions": ["sales.read", "sales.create"],
+  "ui": { "api": 2, "title": "Платёжные каникулы", "permission": "sales.read" },
+  "contract_stages": {
+    "granted": { "label": "Отсрочка на 30 дней предоставлена", "from": [""] }
+  },
+  "transactions": { "sales.stage.v1": "grant_holiday" },
+  "migrations": [
+    { "version": 1, "path": "migrations/001_holiday.sql", "after": ["sales/11"], "schema_owners": ["sales"] }
+  ]
+}

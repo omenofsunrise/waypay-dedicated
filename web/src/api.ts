@@ -115,9 +115,11 @@ export async function api<T = void>(
   if (response.status === 204) return undefined as T
   if (response.headers.get('Content-Disposition')?.startsWith('attachment'))
     return (await response.blob()) as T
+  if (response.headers.get('Content-Type')?.startsWith('text/plain'))
+    return (await response.text()) as T
   return response.json()
 }
-export function useData<T>(path: string | null, revision = 0) {
+export function useData<T>(path: string | null, revision: number | string = 0) {
   const [state, set] = useState<{ path: string; data?: T; error?: string }>()
   useEffect(() => {
     if (!path) return

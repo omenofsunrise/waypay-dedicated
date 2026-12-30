@@ -1,0 +1,25 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"log"
+	"net/http"
+
+	"waypay_dedicated/sdk"
+)
+
+func routes() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /http/hello/{name}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]string{"message": "Привет, " + r.PathValue("name") + "!", "actor": r.Header.Get("X-WayPay-Actor")})
+	})
+	return mux
+}
+
+func main() {
+	if err := sdk.ServeExtension(context.Background(), routes()); err != nil {
+		log.Fatal(err)
+	}
+}

@@ -6,7 +6,7 @@ import { Register, Favorite, type Summary } from './Contracts'
 import { numberingPath, type Numbering } from './Settings'
 import { DateInput } from './DateInput'
 import { useRef, useState, type FormEvent } from 'react'
-import { ArrowLeft, Plus, X, ChevronRight, UserRound, Wallet, Package, ShieldCheck } from 'lucide-react'
+import { ArrowLeft, FileX2, Plus, X, ChevronRight, UserRound, Wallet, Package, ShieldCheck } from 'lucide-react'
 import { api, date, terminationDate, money, useData, message, field } from './api'
 import { useWorkspace } from './model'
 import { extraFields } from './extra-fields'
@@ -14,7 +14,8 @@ import { Wait, Title, Page } from './Parts'
 import { formatPhone } from './client-input'
 import { ClientEditor } from './Clients'
 import { useDraft, useDraftForm } from './drafts'
-import { acceptsAmount, editRubles } from './rubles'
+import { rubles } from './rubles'
+import { RublesInput } from './RublesInput'
 import { calculateDeposit, calculatePrice, emptyPrice, type Deposit, type Price, type Unit } from './pricing'
 import './sales.css'
 import './deal.css'
@@ -34,6 +35,7 @@ type Terms = {
   items: Item[]
 }
 type Draft = Terms & {
+  investor_id: string
   client_id: string
   new_guarantors: {
     first_name: string
@@ -44,6 +46,8 @@ type Draft = Terms & {
   guarantors: string[]
 }
 type Plan = {
+  quote?: string
+  conditions?: Terms
   customer: string
   cost: number
   total: number
@@ -54,8 +58,9 @@ export type Contract = Summary &
     extra: Record<string, string>
     person_id: string
     related: Pick<Summary, 'id' | 'signed' | 'number' | 'balance' | 'overdue'>[]
-    lines: { num: number; due: string; amount: number; note: string }[]
-    payments: { extra: Record<string, string>; method: string; note: string; is_initial: boolean; paid_on: string; amount: number; author: string; recorded_at: string }[]
+    lines: { num: number; due: string; original_due?: string; covered?: number; original_amount?: number; amount: number; note: string }[]
+    adjustments?: { num: number; delta: number; reason: string; actor: string; changed_at: string; module: string }[]
+    payments: { id: string; account: string; reversed?: { date: string; memo: string; author: string }; extra: Record<string, string>; method: string; method_label?: string; note: string; is_initial: boolean; paid_on: string; amount: number; author: string; recorded_at: string }[]
     guarantors: { person_id: string; name: string }[]
     author: string
   }
@@ -157,58 +162,6 @@ const integerInput = {
   },
 } satisfies React.InputHTMLAttributes<HTMLInputElement>
 
-function RublesInput({ onEdit, ...props }: {
-  id?: string
-  name: string
-  defaultValue?: string
-  placeholder?: string
-  value?: string
-  onEdit?: (value: string) => void
-}) {
-  const previous = useRef('')
-  return (
-    <input
-      {...props}
-      required
-      inputMode="decimal"
-      data-price={onEdit ? '' : undefined}
-      pattern={onEdit ? '-?[0-9 ]+([.,][0-9]{1,2})?' : undefined}
-      title={onEdit ? 'Введите число с точностью до двух знаков после запятой' : undefined}
-      onFocus={event => { previous.current = event.currentTarget.value }}
-      onBeforeInput={event => {
-        if (!acceptsAmount(event.currentTarget, event.data) || /\s/.test(event.data))
-          event.preventDefault()
-      }}
-      onPaste={event => {
-        if (!acceptsAmount(event.currentTarget, event.clipboardData.getData('text')))
-          event.preventDefault()
-      }}
-      onDrop={event => event.preventDefault()}
-      onChange={(event) => {
-        editRubles(event.currentTarget, props.value ?? previous.current)
-        previous.current = event.currentTarget.value
-        onEdit?.(event.currentTarget.value)
-      }}
-      onKeyDown={(event) => {
-        const input = event.currentTarget
-        const pos = input.selectionStart
-        if (pos === null || pos !== input.selectionEnd) return
-        // Skip the separator so deletion removes a digit on the first press.
-        if (event.key === 'Backspace' && input.value[pos - 1] === ' ')
-          input.setSelectionRange(pos - 1, pos - 1)
-        if (event.key === 'Delete' && input.value[pos] === ' ')
-          input.setSelectionRange(pos + 1, pos + 1)
-      }}
-    />
-  )
-}
-
-function rubles(value: string) {
-  const [whole, fraction = ''] = value.replace(/\s/g, '').split(/[.,]/)
-  if (!whole || !/^\d+([,.]\d{1,2})?$/.test(value.replace(/\s/g, '')))
-    throw Error('Введите сумму в рублях, например 1250,50')
-  return Number(whole) * 100 + Number(fraction.padEnd(2, '0'))
-}
 type SaleProps = {
   person: string | null
   adding: boolean
@@ -216,6 +169,7 @@ type SaleProps = {
 }
 
 type SaleState = {
+  investor?: string
   personId: string | null
   unit?: Unit
   deposit?: Deposit
@@ -263,6 +217,8 @@ function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () 
   const [selected, select] = useState<Person | null>()
   const client = selected === undefined ? preset.data : selected
   const { can } = useWorkspace()
+  const [investor, choose] = useState(saved?.investor ?? '')
+  const options = useData<{id: string; name: string}[]>('/sales/investor-options')
   const [fresh, add] = useState<number[]>(saved?.fresh ?? [])
   const [people, setPeople] = useState<SaleState['people']>(saved?.people ?? [])
   const [rows, setRows] = useState(saved?.rows ?? [1])
@@ -296,7 +252,7 @@ function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () 
   const [signed, sign] = useState(() => saved?.signed ?? today())
   const draft = useDraftForm(storage, {
     personId: selected === undefined ? personId : selected?.id ?? null,
-    rows, fresh, signed, prices, unit, deposit,
+    rows, fresh, signed, prices, unit, deposit, investor,
     people: people.map(({ id, full_name }) => ({ id, full_name })),
   }, reset, busy, !adding && !openedHere)
   async function preview(e: FormEvent<HTMLFormElement>) {
@@ -322,6 +278,7 @@ function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () 
         signed,
         months: Number(field(d, 'months')),
         initial: rubles(initial.amount),
+        investor_id: investor,
         first: field(d, 'first'),
         items: rows.map((i) => ({
           name: field(d, 'name' + i),
@@ -330,6 +287,9 @@ function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () 
           sell: rubles(field(d, 'sell' + i)),
         })),
       }
+      if (draft.initial > 0 && !can('sales.pay'))
+        throw Error('Для оформления договора с авансом нужно право регистрации оплат')
+      if (!investor) throw Error('Выберите инвестора')
       if (total > 0 && draft.initial >= total)
         throw Error('Первоначальный взнос должен быть меньше стоимости товаров')
       const plan = await api<Plan & { guarantors: string[] }>(
@@ -351,7 +311,7 @@ function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () 
     try {
       const result = await api<{ id: string }>(
         '/sales',
-        { ...review.draft, lines: review.plan.lines },
+        { ...review.draft, quote: review.plan.quote || undefined, lines: review.plan.lines },
         'POST',
         review.key,
       )
@@ -575,55 +535,74 @@ function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () 
               <section className="card padded">
                 <h2>Рассрочка</h2>
                 <div className="fields sale-terms">
-                  <label>
-                    Дата рассрочки
-                    <DateInput
-                      name="signed"
-                      defaultValue={signed}
-                      onDate={sign}
-                      max={today()}
-                      required
-                    />
-                  </label>
-                  <label>
-                    Первоначальный взнос, ₽
-                    <RublesInput
-                      name="initial"
-                      value={initial.amount}
-                      onEdit={value => setDeposit({ source: 'amount', value })}
-                    />
-                  </label>
-                  <label>
-                    Первоначальный взнос, %
-                    <RublesInput
-                      name="initial_percent"
-                      value={initial.percent}
-                      placeholder="0"
-                      onEdit={value => setDeposit({ source: 'percent', value })}
-                    />
-                  </label>
-                  <label>
-                    Начало выплат
-                    <DateInput
-                      key={signed}
-                      min={signed ? new Date(Date.parse(signed) + 86400000).toISOString().slice(0, 10) : undefined}
-                      defaultValue={nextMonth(signed || today())}
-                      name="first"
-                      required
-                    />
-                  </label>
-                  <label>
-                    Срок в месяцах
-                    <input
-                      type="number" {...integerInput}
-                      min="1"
-                      max="120"
-                      name="months"
-                      defaultValue="12"
-                      required
-                    />
-                  </label>
+                  <Page route="contract.field.signed" data={{ signed, total, value: signed, onEdit: sign }}>
+                    <label>
+                      Дата рассрочки
+                      <DateInput
+                        name="signed"
+                        defaultValue={signed}
+                        onDate={sign}
+                        max={today()}
+                        required
+                      />
+                    </label>
+                  </Page>
+                  <Page route="contract.field.initial" data={{ signed, total, value: initial.amount, onEdit: (value: string) => setDeposit({ source: 'amount', value }) }}>
+                    <label>
+                      Первоначальный взнос, ₽
+                      <RublesInput
+                        name="initial"
+                        value={initial.amount}
+                        onEdit={value => setDeposit({ source: 'amount', value })}
+                      />
+                    </label>
+                  </Page>
+                  <Page route="contract.field.initial_percent" data={{ signed, total, value: initial.percent, onEdit: (value: string) => setDeposit({ source: 'percent', value }) }}>
+                    <label>
+                      Первоначальный взнос, %
+                      <RublesInput
+                        name="initial_percent"
+                        value={initial.percent}
+                        placeholder="0"
+                        onEdit={value => setDeposit({ source: 'percent', value })}
+                      />
+                    </label>
+                  </Page>
+                  <Page route="contract.field.first" data={{ signed, total }}>
+                    <label>
+                      Начало выплат
+                      <DateInput
+                        key={signed}
+                        min={signed ? new Date(Date.parse(signed) + 86400000).toISOString().slice(0, 10) : undefined}
+                        defaultValue={nextMonth(signed || today())}
+                        name="first"
+                        required
+                      />
+                    </label>
+                  </Page>
+                  <Page route="contract.field.months" data={{ signed, total }}>
+                    <label>
+                      Срок в месяцах
+                      <input
+                        type="number" {...integerInput}
+                        min="1"
+                        max="120"
+                        name="months"
+                        defaultValue="12"
+                        required
+                      />
+                    </label>
+                  </Page>
                   <button className="primary">Рассчитать график <ChevronRight /></button>
+                </div>
+                <div className="advance-choice">
+                  <label>Инвестор
+                    <select required value={investor} onChange={e => choose(e.target.value)}>
+                      <option value="" disabled>Выберите инвестора</option>
+                      {options.data?.map(i => <option key={i.id} value={i.id}>{i.name}</option>)}
+                    </select>
+                  </label>
+                  {options.error && <small role="alert">{options.error}</small>}
                 </div>
               </section>
               <Page route="contract.create.fields" data={{ signed, total }} />
@@ -632,11 +611,14 @@ function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () 
         </div>
         {review && (
           <>
+            {review.plan.quote && <p role="status">Расширение изменило условия. Проверьте цены и график перед подтверждением.</p>}
             <Overview
-              terms={review.draft}
+              terms={review.plan.conditions ?? review.draft}
               plan={review.plan}
               names={review.plan.guarantors}
             />
+            <p>Инвестор · {options.data?.find(i => i.id === review.draft.investor_id)?.name}.
+              Из кассы спишется {money(review.draft.items.reduce((sum, i) => sum + i.buy * i.quantity, 0))} за товары.</p>
             <p>После подтверждения изменить условия рассрочки будет нельзя.</p>
             <div className="actions">
               <button
@@ -741,16 +723,17 @@ function Details({ id, query }: { id: string; query: URLSearchParams }) {
   const terminated = query.get('filter') === 'terminated'
   const { data: s, error } = useData<Contract>(path + (terminated ? '?filter=terminated' : ''), revision)
   const returnTo = '#sales/list?' + query
+  const termination = useRef<HTMLDialogElement>(null)
+  const [terminationError, setTerminationError] = useState('')
   async function terminate() {
-    if (!s || busy || !window.confirm('Расторгнуть договор №' + s.number + ' с клиентом ' + s.customer +
-      '? Договор и все его оплаты будут исключены из расчётов. Отменить расторжение нельзя.')) return
+    if (!s || busy) return
     set(true)
     fail('')
     try {
       await api(path + '/terminate', {})
       location.replace('#sales/list?filter=terminated')
     } catch (e) {
-      fail(message(e))
+      setTerminationError(message(e))
       set(false)
     }
   }
@@ -770,9 +753,12 @@ function Details({ id, query }: { id: string; query: URLSearchParams }) {
     fail('')
     try {
       const amount = rubles(field(d, 'amount'))
-      if (amount <= 0 || amount > s.balance)
-        throw Error('Введите сумму больше нуля и не больше остатка долга')
+      const advance = s.initial - s.initial_paid
+      const isInitial = field(d, 'purpose') === 'initial'
+      if (amount <= 0 || amount > (isInitial ? advance : s.balance - advance))
+        throw Error('Введите сумму больше нуля и не больше остатка по выбранному назначению')
       await api(path + '/payments', {
+        is_initial: isInitial,
         extra: extraFields(d), amount, paid_on: field(d, 'paid_on'), method: field(d, 'method'), note: field(d, 'note'),
       }, 'POST', key)
       form.reset()
@@ -797,25 +783,56 @@ function Details({ id, query }: { id: string; query: URLSearchParams }) {
       <Title actions={<Page route="contract.actions" data={s}>{!terminated && <>
         <Favorite sale={s} updated={reload} />
         {can('sales.terminate') && (
-          <button className="danger" disabled={busy} onClick={terminate}>Расторгнуть договор</button>
+          <button className="danger" disabled={busy} onClick={() => {
+            setTerminationError('')
+            termination.current?.showModal()
+          }}>Расторгнуть договор</button>
         )}
       </>}</Page>}>Договор №{s.number}</Title>
+      {!terminated && can('sales.terminate') && (
+        <dialog ref={termination} key={id} className="termination" aria-labelledby="termination-title"
+          aria-describedby="termination-effects" onCancel={e => { if (busy) e.preventDefault() }}>
+          <div className="termination-heading">
+            <FileX2 aria-hidden="true" />
+            <div>
+              <h2 id="termination-title">Расторгнуть договор №{s.number}?</h2>
+              <small>{s.customer}</small>
+            </div>
+          </div>
+          <div id="termination-effects">
+            {s.balance > 0 && <p>Долг в размере <strong>{money(s.balance)}</strong> будет исключён из расчётов.</p>}
+            <p>Все операции по договору останутся в кассе.</p>
+            <strong>Отменить расторжение нельзя.</strong>
+          </div>
+          {terminationError && <p role="alert">{terminationError}</p>}
+          <div className="termination-buttons">
+            <button type="button" disabled={busy} onClick={() => termination.current?.close()}>Назад</button>
+            <button className="danger" disabled={busy} onClick={terminate}>
+              {busy ? 'Расторгаем…' : 'Расторгнуть договор'}
+            </button>
+          </div>
+        </dialog>
+      )}
       <Page route="contract.summary" data={s}>
       <section className="card padded deal-summary">
         <div className="line">
           <h2>{s.customer}</h2>
+          <small>Инвестор · {s.investor_name}</small>
+          {Object.entries(s.stages ?? {}).map(([module, stage]) =>
+            <span className="contract-stage" key={module} title={module}>{stage.label}</span>)}
           <span className={'contract-status' + (s.overdue ? ' late' : '')}>{status}</span>
         </div>
         <div className="deal-numbers">
           <div><small>Дата договора</small>{date(s.signed)}</div>
           <div><small>Срок</small>{s.months} мес.</div>
           <div><small>Сумма</small>{money(s.total)}</div>
-          <div><small>Аванс</small>{money(s.initial)}</div>
+          <div><small>Внесено авансом</small>{money(s.initial_paid)}
+            {s.initial_paid < s.initial && <small>План {money(s.initial)}</small>}</div>
           {!terminated && <div><small>Остаток</small>{money(s.balance)}</div>}
           {s.overdue > 0 && <div className="late"><small>Просрочка · {days} дн.</small>{money(s.overdue)}</div>}
         </div>
         <small>Создан {new Date(s.created_at).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' })} МСК · Оформил — {actor(s.author)}</small>
-        {s.terminated_at && <p>Договор расторгнут {terminationDate(s.terminated_at)} · {actor(s.terminated_by!)}. Договор и оплаты исключены из расчётов.</p>}
+        {s.terminated_at && <p>Договор расторгнут {terminationDate(s.terminated_at)} · {actor(s.terminated_by!)}. Долг исключён из расчётов. Движения денег сохранены.</p>}
       </section>
       </Page>
       <div className="deal-tabs" role="group" aria-label="Разделы договора">
@@ -843,18 +860,30 @@ function Details({ id, query }: { id: string; query: URLSearchParams }) {
         <section className="card padded">
           <div className="line">
             <h2>Платежи</h2>
-            <span>Аванс {money(Math.min(s.paid, s.initial))}</span>
+            <span>Аванс {money(s.initial_paid)} из {money(s.initial)}</span>
           </div>
           {!terminated && s.balance > 0 && can('sales.pay') && (
             <form onSubmit={pay}>
               <fieldset disabled={busy} className="deal-payment">
-                <label>Дата оплаты
-                  <DateInput name="paid_on" required min={s.signed} defaultValue={today()} />
-                </label>
-                <label>Сумма, ₽<RublesInput name="amount" placeholder="0,00" /></label>
-                <PaymentMethod key={key} />
+                {s.initial > s.initial_paid && <label>Назначение
+                  <select name="purpose" key={key}>
+                    <option value="initial">Аванс · {money(s.initial - s.initial_paid)}</option>
+                    {s.balance > s.initial - s.initial_paid && <option value="regular">По графику</option>}
+                  </select>
+                </label>}
+                <Page route="payment.field.paid_on" data={s}>
+                  <label>Дата оплаты
+                    <DateInput name="paid_on" required min={s.signed} defaultValue={today()} />
+                  </label>
+                </Page>
+                <Page route="payment.field.amount" data={s}>
+                  <label>Сумма, ₽<RublesInput name="amount" placeholder="0,00" /></label>
+                </Page>
+                <Page route="payment.field.method" data={s}><PaymentMethod key={key} sale={s} /></Page>
                 <Page route="payment.fields" data={s} />
-                <label>Заметка<input name="note" maxLength={1000} placeholder="Необязательно" /></label>
+                <Page route="payment.field.note" data={s}>
+                  <label>Заметка<input name="note" maxLength={1000} placeholder="Необязательно" /></label>
+                </Page>
                 <button className="primary">Зарегистрировать оплату</button>
               </fieldset>
             </form>

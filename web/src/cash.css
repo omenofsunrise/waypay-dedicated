@@ -1,0 +1,41 @@
+.finance-stack, .finance-card, .reverse-dialog form { display: grid; gap: 18px; min-width: 0; }
+.finance-card, .finance-form, .finance-row { overflow-wrap: anywhere; }
+.finance-grid, .finance-form fieldset {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+  gap: 14px;
+}
+.finance-form fieldset { align-items: end; }
+.finance-grid > div, .finance-grid .account-card {
+  background: white;
+  padding: 18px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  text-align: left;
+  justify-content: flex-start;
+}
+.finance-grid > div { background: var(--paper); border: 0; }
+.finance-grid b { display: block; font-size: 1.25rem; color: var(--ink); margin-top: 5px; }
+.finance-grid svg, .finance-card .identity svg {
+  color: var(--accent); background: var(--soft); border-radius: 12px; padding: 10px; height: 44px; width: 44px;
+}
+.finance-stack button[aria-pressed=true] { border-color: var(--accent); color: var(--deep); background: var(--soft); }
+.finance-card summary, .finance-link, .income { color: var(--deep); cursor: pointer; font-weight: 700; }
+.finance-row {
+  display: grid; grid-template-columns: 2fr 1fr 1fr; align-items: center;
+  gap: 10px; border-top: 1px solid var(--line); padding-top: 16px;
+}
+.finance-row > :last-child { text-align: right; }
+.finance-card details .finance-row { margin-top: 10px; }
+.finance-form [role=alert] { margin-top: 12px; }
+button.reverse-link { border: 0; background: transparent; padding: 0; min-height: 28px; color: #b42318; font-size: 13px; }
+.finance-row .reverse-link { margin-left: auto; }
+.reverse-dialog { width: min(460px, 95vw); text-align: left; color: var(--ink); }
+.reversed-payment td { background: var(--paper); color: var(--muted); }
+.advance-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin-top: 14px; }
+.advance-choice label:not(.check) { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+@media (max-width: 640px) {
+  .finance-row { grid-template-columns: 1fr auto; }
+  .finance-row > span { grid-row: 2; }
+  .finance-row > div:last-child { grid-column: 2; grid-row: 1 / 3; }
+}

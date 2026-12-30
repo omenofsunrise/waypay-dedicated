@@ -20,9 +20,14 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: extension pack|lock|verify")
+		return errors.New(usage)
 	}
 	switch args[0] {
+	case "init", "keygen", "check", "build", "dev", "kit":
+		return develop(args)
+	case "help", "--help", "-h":
+		fmt.Println(usage)
+		return nil
 	case "pack":
 		flags := flag.NewFlagSet("pack", flag.ContinueOnError)
 		source := flags.String("source", "", "directory containing manifest.json and migrations")
@@ -84,6 +89,6 @@ func run(args []string) error {
 		fmt.Printf("Verified %d extensions for %s\n", len(lock.Extensions), lock.Platform)
 		return nil
 	default:
-		return errors.New("usage: extension pack|lock|verify")
+		return errors.New(usage)
 	}
 }

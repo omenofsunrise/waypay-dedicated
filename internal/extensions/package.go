@@ -82,17 +82,27 @@ func Pack(source *os.Root, executablePath string, key ed25519.PrivateKey) ([]byt
 	if len(key) != ed25519.PrivateKeySize {
 		return nil, errors.New("invalid Ed25519 signing key")
 	}
-	data, err := readRoot(source, manifestName, maxManifestSize)
+	manifest, err := ReadSource(source)
 	if err != nil {
 		return nil, err
 	}
-	var manifest Manifest
-	if err := decode(data, &manifest); err != nil {
+	return packManifest(source, executablePath, key, manifest)
+}
+
+// PackNative builds a development artifact for this machine without rewriting the source.
+func PackNative(source *os.Root, executablePath string, key ed25519.PrivateKey) ([]byte, error) {
+	if len(key) != ed25519.PrivateKeySize {
+		return nil, errors.New("invalid Ed25519 signing key")
+	}
+	manifest, err := ReadSource(source)
+	if err != nil {
 		return nil, err
 	}
-	if err := manifest.validate(); err != nil {
-		return nil, err
-	}
+	manifest.Platform = HostPlatform()
+	return packManifest(source, executablePath, key, manifest)
+}
+
+func packManifest(source *os.Root, executablePath string, key ed25519.PrivateKey, manifest Manifest) ([]byte, error) {
 	if len(manifest.Migrations)+len(manifest.uiFiles())+3 > maxFiles {
 		return nil, errors.New("too many files in extension package")
 	}
@@ -147,7 +157,7 @@ func Pack(source *os.Root, executablePath string, key ed25519.PrivateKey) ([]byt
 		}
 		manifest.Files[name] = checksum(body)
 	}
-	data, err = json.Marshal(manifest)
+	data, err := json.Marshal(manifest)
 	if err != nil {
 		return nil, err
 	}

@@ -16,6 +16,7 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"waypay_dedicated/internal/rbac"
+	"waypay_dedicated/sdk"
 )
 
 func TestContactRules(t *testing.T) {
@@ -114,6 +115,26 @@ INSERT INTO roles SELECT id,'investor' FROM persons;
 		t.Fatal("wrong download")
 	}
 	call(m.archive, "PATCH", "/documents", doc.ID, `{"archived":true}`, "application/json", 200)
+	if _, err = db.Exec("CREATE TEMP TABLE workspace_plugins(module text,enabled bool)"); err != nil {
+		t.Fatal(err)
+	}
+	m.host = &sdk.Context{DB: db, HasHooks: func(op string) bool { return op == "people.v1.NormalizePerson" }, Execute: func(ctx context.Context, name string, op sdk.Operation, core func(json.RawMessage) (json.RawMessage, error)) (json.RawMessage, error) {
+		var c card
+		if err := json.Unmarshal(op.Body, &c); err != nil {
+			return nil, err
+		}
+		c.First = "Алексей"
+		c.Archived = true
+		return json.Marshal(c)
+	}}
+	if err = json.Unmarshal([]byte(call(m.save, "POST", "/people", "", `{"first_name":"Имя","last_name":"Иванов","client":"active","contacts":[{"kind":"phone","value":"89001112237","primary":true}]}`, "application/json", 200)), &result); err != nil {
+		t.Fatal(err)
+	}
+	got = call(m.get, "GET", "/people/"+result.ID, result.ID, "", "", 200)
+	var normalized card
+	if err = json.Unmarshal([]byte(got), &normalized); err != nil || normalized.First != "Алексей" || normalized.Archived {
+		t.Fatal(got, err)
+	}
 }
 
 func TestClientNames(t *testing.T) {

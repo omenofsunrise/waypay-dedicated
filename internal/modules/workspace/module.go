@@ -43,6 +43,19 @@ func (m *module) Register(c *sdk.Context) error {
  settings jsonb NOT NULL,
  updated_by text NOT NULL,
  updated_at timestamptz NOT NULL DEFAULT now()
+ );`}, sdk.Migration{Version: 2, Name: "extension_records", UpSQL: `
+ CREATE TABLE workspace_records(
+ module text NOT NULL, entity text NOT NULL,id text NOT NULL,
+ revision bigint NOT NULL CHECK(revision>0),state text NOT NULL,
+ updated timestamptz NOT NULL, body jsonb NOT NULL,
+ PRIMARY KEY(module,entity,id)
+ );
+ CREATE INDEX workspace_records_list ON workspace_records(module,entity,updated DESC,id);
+ `}, sdk.Migration{Version: 3, Name: "automation_runs", UpSQL: `
+ CREATE TABLE workspace_automation_runs (
+ module text NOT NULL, rule text NOT NULL, trigger_key text NOT NULL,
+ started_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ PRIMARY KEY(module,rule,trigger_key)
  );`}); err != nil {
 		return err
 	}

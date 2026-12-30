@@ -892,3 +892,26 @@ body:has(dialog[open]) {
   .bar { gap: 16px; }
   nav { column-gap: 14px; }
 }
+
+.extension-action { display: inline-flex; position: relative; flex-direction: column; gap: 4px; }
+.extension-action [role=alert] { color: #b42318; }
+.extension-cell { grid-column: 1 / -1; overflow-wrap: anywhere; }
+
+.settings-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 20px;
+}
+.settings-links a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  color: var(--muted);
+  font-weight: 700;
+  text-decoration: none;
+}
+.settings-links a:hover { background: var(--soft); color: var(--deep); }
+.settings-links a[aria-current] { background: var(--accent); color: white; }

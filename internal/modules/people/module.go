@@ -45,6 +45,9 @@ const extraFields = `ALTER TABLE people.persons ADD COLUMN extra jsonb NOT NULL 
 func (m *module) Register(c *sdk.Context) error {
 	m.db = c.DB
 	m.host = c
+	if err := c.DeclareOperation("people.v1.NormalizePerson", "people.manage"); err != nil {
+		return err
+	}
 	if err := c.DeclareOperation("people.v1.CheckPerson", "people.manage"); err != nil {
 		return err
 	}
@@ -118,8 +121,8 @@ func (m *module) list(w http.ResponseWriter, r *http.Request) {
  ELSE NOT p.archived AND (NOT $1 OR c.state<>'archived') AND ($2='' OR c.state=$2) END
  AND ($3='' OR strpos(lower(concat_ws(' ',last_name,first_name,middle_name)),lower($3))>0 OR EXISTS(
  SELECT FROM people.contacts WHERE person_id=p.id AND (strpos(value,lower($3))>0 OR (kind='phone' AND $4<>'' AND strpos(value,$4)>0))))
- ) SELECT json_build_object('total',(SELECT count(*) FROM matches),'items',coalesce(json_agg(p ORDER BY p.updated_at DESC,p.id),'[]'))
- FROM (SELECT id FROM matches ORDER BY updated_at DESC,id LIMIT $5 OFFSET $6) ids JOIN people.cards p USING(id)`, r.URL.Path == "/clients", v.Get("status"), search, digits(search), p.Limit, p.Offset)
+ ) SELECT json_build_object('total',(SELECT count(*) FROM matches),'items',coalesce(json_agg(to_jsonb(p)||jsonb_build_object('extra',s.extra) ORDER BY p.updated_at DESC,p.id),'[]'))
+ FROM (SELECT id FROM matches ORDER BY updated_at DESC,id LIMIT $5 OFFSET $6) ids JOIN people.cards p USING(id) JOIN people.persons s USING(id)`, r.URL.Path == "/clients", v.Get("status"), search, digits(search), p.Limit, p.Offset)
 }
 
 type contact struct {
@@ -207,6 +210,13 @@ func (m *module) save(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, 400, "Некорректная карточка")
 		return
 	}
+	normalized, err := checks.Transform(r.Context(), m.host, "people.v1.NormalizePerson", r.PathValue("id"), c)
+	if err != nil {
+		httpapi.WriteError(w, 422, "Расширение не смогло обработать карточку клиента")
+		return
+	}
+	c.First, c.Last, c.Middle = normalized.First, normalized.Last, normalized.Middle
+	c.Registration, c.Actual, c.Contacts = normalized.Registration, normalized.Actual, normalized.Contacts
 	extra, err := c.Extra.JSON()
 	if err != nil {
 		httpapi.WriteError(w, 422, "Проверьте поля расширений")

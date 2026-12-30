@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "id": "warehouse",
+  "version": "0.1.0",
+  "kernel_api": ">=1.0.0 <2.0.0",
+  "platform": { "os": "linux", "arch": "amd64" },
+  "requires": { "workspace": "*", "sales": "*" },
+  "permissions": ["sales.read", "sales.create"],
+  "ui": { "api": 2, "title": "Склад · Заявки", "permission": "sales.read" },
+  "entities": {
+    "products": {
+      "read": "sales.read", "write": "sales.create",
+      "fields": { "title": { "type": "text", "required": true } }
+    },
+    "requests": {
+      "read": "sales.read", "write": "sales.create",
+      "fields": {
+        "product": { "type": "reference", "ref": "products", "required": true },
+        "quantity": { "type": "positive", "required": true }
+      },
+      "fixed_values": true,
+      "states": { "new": [""], "issued": ["new"], "cancelled": ["new"] }
+    }
+  }
+}

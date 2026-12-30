@@ -27,7 +27,8 @@ export function Slots({
   list,
   slot,
   ...props
-}: { list: Loaded[]; slot: Slot } & WidgetProps) {
+}: { list: Loaded[]; slot: Slot } & Omit<WidgetProps, 'can'>) {
+  const { can } = useWorkspace()
   return list.map(({ plugin, views }) => {
     const View = views[slot]
     return View ? (
@@ -36,7 +37,7 @@ export function Slots({
         key={plugin.sha256 + JSON.stringify(plugin.settings)}
       >
         <Boundary>
-          <View {...props} />
+          <View {...props} can={can} />
         </Boundary>
       </section>
     ) : null
@@ -59,7 +60,7 @@ export function Page({
         .map((l) => ({
           ...l,
           id: p.plugin.id,
-          key: route + p.plugin.sha256 + JSON.stringify(p.plugin.settings) + l.mode,
+          key: route + p.plugin.sha256 + JSON.stringify(p.plugin.settings) + l.mode + ':' + (l.entry ?? ''),
         })),
     )
     .sort(

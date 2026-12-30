@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "id": "review",
+  "version": "0.1.0",
+  "kernel_api": ">=1.0.0 <2.0.0",
+  "platform": { "os": "linux", "arch": "amd64" },
+  "requires": { "workspace": "*", "people": "*", "sales": "*" },
+  "permissions": ["sales.read", "sales.create"],
+  "ui": { "api": 2, "title": "Проверка договоров", "permission": "sales.read" },
+  "contract_stages": {
+    "pending": { "label": "На проверке", "from": ["", "approved"] },
+    "approved": { "label": "Проверен", "from": ["pending"] }
+  }
+}

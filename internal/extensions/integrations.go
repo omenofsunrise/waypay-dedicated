@@ -21,6 +21,7 @@ import (
 )
 
 type Integration struct {
+	HTTPURL             string `json:"http_url,omitempty"`
 	RPCURL              string `json:"rpc_url,omitempty"`
 	ReadyURL            string `json:"ready_url,omitempty"`
 	processToken        string
@@ -100,8 +101,8 @@ func PrepareIntegrations(packages []Package, policy map[string]Integration) ([]s
 }
 
 type externalModule struct {
-	manifest               Manifest
-	hooks, events, workers *callback
+	manifest                     Manifest
+	http, hooks, events, workers *callback
 }
 
 func makeExternalModule(manifest Manifest, local Integration) (*externalModule, error) {
@@ -109,6 +110,13 @@ func makeExternalModule(manifest Manifest, local Integration) (*externalModule, 
 		return nil, err
 	}
 	module := &externalModule{manifest: manifest}
+	if len(manifest.Routes) > 0 {
+		cb, err := httpCallback(local)
+		if err != nil {
+			return nil, fmt.Errorf("http_url: %w", err)
+		}
+		module.http = cb
+	}
 	if len(manifest.Hooks) > 0 {
 		hooks, err := newCallback(local.HookURL, local.HookTokenFile, 3*time.Second)
 		if err != nil {
@@ -182,7 +190,7 @@ func (m *externalModule) Manifest() sdk.Manifest {
 	for _, name := range m.manifest.Roles {
 		roles = append(roles, sdk.Role{Name: name})
 	}
-	return sdk.Manifest{Roles: roles, Permissions: m.manifest.Rules,
+	return sdk.Manifest{ContractStages: m.manifest.ContractStages, PaymentMethods: m.manifest.PaymentMethods, Transactions: m.manifest.Transactions, Roles: roles, Permissions: m.manifest.Rules,
 		Name: m.manifest.ID, Version: m.manifest.Version,
 		Requested: append([]string{}, m.manifest.Permissions...),
 		DependsOn: slices.Sorted(maps.Keys(m.manifest.Requires)),
@@ -190,6 +198,15 @@ func (m *externalModule) Manifest() sdk.Manifest {
 }
 
 func (m *externalModule) Register(ctx *sdk.Context) error {
+	if err := m.manifest.registerAutomations(ctx); err != nil {
+		return err
+	}
+	if err := m.manifest.entityRoutes(ctx, ctx.RegisterRoute); err != nil {
+		return err
+	}
+	if err := m.registerHTTP(ctx); err != nil {
+		return err
+	}
 	for _, hook := range m.manifest.Hooks {
 		authorize := ctx.Authorize
 		if err := ctx.RegisterHook(sdk.Hook{

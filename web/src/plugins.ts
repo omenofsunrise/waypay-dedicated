@@ -1,3 +1,5 @@
+import { entityClient } from './entities'
+import { contributions, type Contributions } from './contributions'
 import { Page } from './Parts'
 import type { Contract } from './Sales'
 import type { Person } from './Clients'
@@ -14,10 +16,15 @@ export type Plugin = {
   settings: Record<string, string>
   ui: { api: 1 | 2; rpc?: Record<string, string>; title: string; permission: string; settings?: Record<string, string> }
 }
-export type WidgetProps = { data?: unknown }
+export type WidgetProps = { data?: unknown; can: (permission: string) => boolean }
 export type Slot = 'overview' | 'page'
 type Cleanup = () => void
+type EditableTerm = { signed: string; total: number; value: string; onEdit: (value: string) => void }
 export type Points = {
+  'contract.field.signed': EditableTerm
+  'contract.field.initial': EditableTerm
+  'contract.field.initial_percent': EditableTerm
+
   'contract.card': import('./Contracts').Summary
   settings: { hash: string }
   sales: { hash: string }
@@ -30,6 +37,11 @@ export type Points = {
   'contract.goods': Contract
   'contract.payments': Contract
   'payment.fields': Contract
+  'payment.history': { sale: Contract; payment: Contract['payments'][number] }
+  [point: `payment.method.${string}`]: Contract
+  [point: `client.field.${string}`]: Person | undefined
+  [point: `contract.field.${string}`]: { signed: string; total: number }
+  [point: `payment.field.${string}`]: Contract
   client: Person
   'client.actions': Person
   'client.fields': Person | undefined
@@ -50,13 +62,17 @@ export type Layer = {
   mode: Mode
   render: ComponentType<LayerProps>
   tab?: string
+  entry?: string
+  column?: { table: string; label: string }
   order: number
 }
-export type ExtensionContext = {
+export type ExtensionContext = Contributions & {
+  entity: ReturnType<typeof entityClient>
   apiVersion: 1 | 2
   call: <T = unknown>(module: string, method: string, body?: object, key?: string) => Promise<T>
   field: (name: string) => string
   Point: typeof Page
+  http: <T = unknown>(path: string, body?: object, method?: string, key?: string) => Promise<T>
   rpc: <T = unknown>(method: string, body?: object, key?: string) => Promise<T>
   contractTab: (id: string, title: string, render: ComponentType<LayerProps<Contract>>, order?: number) => void
   api: typeof api
@@ -121,12 +137,21 @@ async function load(
     mount.dataset.extension = p.id
     cleanup.add(abort)
     const context: ExtensionContext = {
+      ...contributions(p.id, layers, controller.signal),
       apiVersion: p.ui.api,
+      entity: entityClient(p.id, controller.signal),
       field(name) {
         if (!/^[a-z][a-z0-9_-]*$/.test(name)) throw Error('Некорректное имя поля')
         return 'wp:' + p.id + ':' + name
       },
       Point: Page,
+      http(path, body, method, key) {
+        const prefix = '/workspace/http/' + p.id + '/'
+        const url = new URL(prefix + path.slice(1), location.origin)
+        if (!path.startsWith('/') || !url.pathname.startsWith(prefix) || controller.signal.aborted)
+          return Promise.reject(Error('Некорректный маршрут расширения'))
+        return api(url.pathname + url.search, body, method, key)
+      },
       rpc(method, body = {}, key) {
         return context.call(p.id, method, body, key)
       },
@@ -165,7 +190,7 @@ async function load(
           !['before', 'after', 'wrap', 'replace'].includes(mode) ||
           !Number.isSafeInteger(order) ||
           typeof render !== 'function' ||
-          layers.some((l) => l.route === route && l.mode === mode)
+          layers.some((l) => !l.entry && l.route === route && l.mode === mode)
         )
           throw Error('Неверная или повторная регистрация страницы')
         layers.push({ route, mode, render: render as Layer['render'], order })

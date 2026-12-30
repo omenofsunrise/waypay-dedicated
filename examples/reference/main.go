@@ -16,6 +16,17 @@ func normalize(code string) string { return strings.ToUpper(strings.TrimSpace(co
 
 func main() {
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST /http/normalize", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Code string `json:"code"`
+		}
+		if json.NewDecoder(r.Body).Decode(&body) != nil {
+			w.WriteHeader(400)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]string{"code": normalize(body.Code), "actor": r.Header.Get("X-WayPay-Actor")})
+	})
 	mux.HandleFunc("POST /rpc", func(w http.ResponseWriter, r *http.Request) {
 		var req sdk.RPCRequest
 		var data struct {
@@ -28,6 +39,22 @@ func main() {
 		json.NewEncoder(w).Encode(map[string]string{"code": normalize(data.Code)})
 	})
 	mux.HandleFunc("POST /hooks", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-WayPay-Hook") == "sales.v1.BeforePricing" {
+			var price sdk.Pricing
+			if json.NewDecoder(r.Body).Decode(&price) != nil {
+				w.WriteHeader(400)
+				return
+			}
+			if normalize(price.Extra["wp:reference:code"]) != "DEMO-10" {
+				w.WriteHeader(204)
+				return
+			}
+			for i, item := range price.Items {
+				price.Items[i].Sell = item.Sell - item.Sell/10
+			}
+			json.NewEncoder(w).Encode(price)
+			return
+		}
 		var body map[string]json.RawMessage
 		var input struct {
 			Extra sdk.ExtraFields `json:"extra"`
@@ -49,5 +76,7 @@ func main() {
 		}
 		w.WriteHeader(204)
 	})
-	log.Fatal(sdk.ServeExtension(context.Background(), mux))
+	if err := sdk.ServeExtension(context.Background(), mux); err != nil {
+		log.Fatal(err)
+	}
 }

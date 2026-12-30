@@ -52,6 +52,7 @@ func (r *Runtime) Ready(ctx context.Context) error {
 }
 
 func configureLocal(settings Integration, base, token string) Integration {
+	settings.HTTPURL = base + "/http"
 	settings.RPCURL = base + "/rpc"
 	settings.HookURL = base + "/hooks"
 	settings.EventURL = base + "/events"
@@ -67,7 +68,7 @@ func configureRuntime(ctx context.Context, packages []Package, policy map[string
 		id, version := pkg.Manifest.ID, pkg.Manifest.Version
 		settings := policy[id]
 		if settings.ReadyURL == "" {
-			if settings.RPCURL != "" || settings.HookURL != "" || settings.EventURL != "" || settings.WorkerURL != "" {
+			if settings.HTTPURL != "" || settings.RPCURL != "" || settings.HookURL != "" || settings.EventURL != "" || settings.WorkerURL != "" {
 				r.Close()
 				return nil, fmt.Errorf("external service %s needs ready_url", id)
 			}

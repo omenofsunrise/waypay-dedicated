@@ -68,7 +68,7 @@ func TestSalePostgres(t *testing.T) {
 		}
 		return strings.ReplaceAll(string(b), "public.employees", "people.employees")
 	}
-	if _, err = db.Exec("CREATE SCHEMA people;CREATE TABLE people.employees(id uuid PRIMARY KEY);" + strings.TrimPrefix(read("schema"), "CREATE SCHEMA people;") + read("links") + schema + removeSupplier + payments + removeDelivery + lifecycle + initialPayment + details + extraFields); err != nil {
+	if _, err = db.Exec("CREATE SCHEMA people;CREATE TABLE people.employees(id uuid PRIMARY KEY);" + strings.TrimPrefix(read("schema"), "CREATE SCHEMA people;") + read("links") + schema + removeSupplier + payments + removeDelivery + lifecycle + initialPayment + details + extraFields + methodsSQL); err != nil {
 		t.Fatal(err)
 	}
 	defer db.Exec("DROP SCHEMA sales,people CASCADE")
@@ -77,7 +77,7 @@ func TestSalePostgres(t *testing.T) {
  SELECT FROM information_schema.columns WHERE table_schema='sales' AND table_name='contracts' AND column_name='purchased')`).Scan(&removed); err != nil || !removed {
 		t.Fatalf("obsolete sales schema remains or check failed: %v", err)
 	}
-	_, err = db.Exec(`CREATE TEMP TABLE workspace_plugins(module text,enabled bool);
+	_, err = db.Exec(`CREATE TABLE sales.workspace_plugins(module text,enabled bool);SET search_path=sales,public;` + stagesSQL + deferSQL + ledgerSQL + cashSQL + investorAccountsSQL + `
  INSERT INTO people.persons(last_name,first_name,middle_name,registration_address,actual_address) VALUES('Тест','Клиент','','',''),('Тест','Поручитель','','','');
  INSERT INTO people.clients(person_id,state) SELECT id,'active' FROM people.persons WHERE first_name='Клиент';`)
 	if err != nil {
@@ -140,7 +140,33 @@ func TestSalePostgres(t *testing.T) {
 	call(m.setNumbering, settings, `{"current":500,"expected":0}`, 200)
 	checkNumber(500, 0)
 	call(m.setNumbering, settings, `{"current":1,"expected":0}`, 409)
-	body := `{"extra":{"wp:demo:ref":"ABC"},"client_id":"` + client + `","signed":"2024-01-02","first":"2024-02-01","months":2,"initial":100,"items":[{"name":"Товар","quantity":2,"buy":200,"sell":301}],"guarantors":["` + g + `"],"new_guarantors":[{"first_name":"Имя","last_name":"Фамилия","phone":"89001112233"}]}`
+	body := `{"extra":{"wp:demo:ref":"ABC"},"investor_id":"00000000-0000-4000-8000-000000000001","client_id":"` + client + `","signed":"2024-01-02","first":"2024-02-01","months":2,"initial":100,"items":[{"name":"Товар","quantity":2,"buy":200,"sell":301}],"guarantors":["` + g + `"],"new_guarantors":[{"first_name":"Имя","last_name":"Фамилия","phone":"89001112233"}]}`
+	base := m.host.Execute
+	m.host.HasHooks = func(name string) bool { return name == "sales.v1.Pricing" }
+	m.host.Execute = func(ctx context.Context, name string, op sdk.Operation, core func(json.RawMessage) (json.RawMessage, error)) (json.RawMessage, error) {
+		if name != "sales.v1.Pricing" {
+			return base(ctx, name, op, core)
+		}
+		var adjusted pricing
+		if err := json.Unmarshal(op.Body, &adjusted); err != nil {
+			return nil, err
+		}
+		adjusted.Items[0].Sell = 280
+		return json.Marshal(adjusted)
+	}
+	var offer struct {
+		Quote      string
+		Total      int
+		Conditions pricing
+	}
+	if err := json.Unmarshal([]byte(call(m.sale, "/sales/preview", body, 200)), &offer); err != nil || offer.Total != 560 || offer.Quote == "" || offer.Conditions.Items[0].Sell != 280 {
+		t.Fatal("invalid preview", offer, err)
+	}
+	call(m.sale, "/sales", body, 409)
+	discount := m.host.Execute
+	m.host.Execute = base
+	m.host.HasHooks = nil
+	call(m.sale, "/sales", strings.Replace(body, "{", `{"quote":"`+offer.Quote+`",`, 1), 409)
 	after = func(p plan) { p.Lines[1].Amount++ }
 	call(m.sale, "/sales/preview", body, 422)
 	after = nil
@@ -275,6 +301,29 @@ func TestSalePostgres(t *testing.T) {
 	id = result.ID
 	if e := json.Unmarshal([]byte(call(m.detail, "/sales/"+id, "", 200)), &advance); e != nil || advance.Paid != 0 || advance.Balance != 602 || len(advance.Payments) != 0 {
 		t.Fatal(e, advance)
+	}
+	key = "00000000-0000-4000-8000-000000000008"
+	m.host.HasHooks = func(name string) bool { return name == "sales.v1.Pricing" }
+	m.host.Execute = discount
+	draft := strings.Replace(strings.Split(body, `,"lines":`)[0]+"}", "89001112233", "89001112236", 1)
+	var priced struct {
+		Quote string
+		Lines []line
+	}
+	if err = json.Unmarshal([]byte(call(m.sale, "/sales/preview", draft, 200)), &priced); err != nil {
+		t.Fatal(err)
+	}
+	lines, _ = json.Marshal(priced.Lines)
+	confirmed := draft[:len(draft)-1] + `,"lines":` + string(lines) + `,"quote":"` + priced.Quote + `"}`
+	if err = json.Unmarshal([]byte(call(m.sale, "/sales", confirmed, 201)), &result); err != nil {
+		t.Fatal(err)
+	}
+	m.host.HasHooks = nil
+	m.host.Execute = base
+	call(m.sale, "/sales", confirmed, 200)
+	id = result.ID
+	if err = json.Unmarshal([]byte(call(m.detail, "/sales/"+id, "", 200)), &detail); err != nil || detail.Total != 560 || detail.Balance != 460 {
+		t.Fatal(detail, err)
 	}
 	if _, err = db.Exec("UPDATE sales.schedule SET amount=1"); err == nil {
 		t.Fatal("mutable schedule")

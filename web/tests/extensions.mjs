@@ -1,7 +1,11 @@
+import { activate as activateFinance } from '../../examples/finance/ui/index.js'
+import { activate as warehouse } from '../../examples/warehouse/ui/index.js'
 import assert from 'node:assert/strict'
 import { createElement as h } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
+import { activate as activateReview } from '../../examples/review/ui/index.js'
+import { activate as activateTill } from '../../examples/till/ui/index.js'
 import { activate } from '../../examples/reference/ui/index.js'
 import * as React from 'react'
 
@@ -13,9 +17,21 @@ const server = await createServer({
   optimizeDeps: { noDiscovery: true },
 })
 try {
-  const { Page } = await server.ssrLoadModule('/src/Parts.tsx')
+  const { Page, Slots } = await server.ssrLoadModule('/src/Parts.tsx')
   const { Workspace } = await server.ssrLoadModule('/src/model.ts')
   const { extraFields } = await server.ssrLoadModule('/src/extra-fields.ts')
+  const { entityClient } = await server.ssrLoadModule('/src/entities.ts')
+  const controller = new AbortController()
+  const entity = entityClient('warehouse', controller.signal)
+  assert.throws(() => entity('../other'))
+  const views = {}
+  warehouse({ React, entity, register: (slot, view) => { views[slot] = view } })
+  const warehousePage = can => renderToStaticMarkup(h(Workspace.Provider, { value: { can } },
+    h(Slots, { list: [{ plugin: { sha256: 'warehouse' }, views }], slot: 'page' })))
+  assert.match(warehousePage(() => true), /Добавить товар в каталог/)
+  assert.doesNotMatch(warehousePage(() => false), /Добавить товар в каталог/)
+  controller.abort()
+  await assert.rejects(entity('products').list())
   const layers = []
   activate({
     React, Point: Page,
@@ -26,12 +42,45 @@ try {
   const plugin = (id, layers) => ({ plugin: { id, sha256: id, settings: {} }, layers })
   const plugins = [plugin('reference', layers)]
   const view = (route, data = {}, children) => renderToStaticMarkup(
-    h(Workspace.Provider, { value: { plugins } }, h(Page, { route, data }, children)),
+    h(Workspace.Provider, { value: { plugins, can: () => true } }, h(Page, { route, data }, children)),
   )
   assert.match(view('contract.create.fields'), /name="wp:reference:code"/)
   assert.match(view('info'), /Не указан/)
   plugins.push(plugin('another', [{ route: 'reference.details', mode: 'after', render: ({data}) => data.code, order: 0 }]))
   assert.match(view('info', { extra: { 'wp:reference:code': 'CRM-1' } }), /CRM-1/)
+  const till = []
+  activateTill({
+    React, field: key => 'wp:till:' + key,
+    page: (route, mode, render) => till.push({ route, mode, render, order: 0 }),
+  })
+  plugins.push(plugin('till', till))
+  assert.match(view('payment.method.till.terminal'), /name="wp:till:receipt"/)
+  const payment = { method: 'till:terminal', extra: { 'wp:till:receipt': '123' } }
+  assert.match(view('payment.history', { payment }), /Чек №123/)
+  assert.equal(view('payment.history', { payment: { ...payment, method: 'cash' } }), '')
+  const { contributions } = await server.ssrLoadModule('/src/contributions.ts')
+  const review = []
+  const registry = contributions('review', review, new AbortController().signal)
+  activateReview({ ...registry, id: 'review', field: key => 'wp:review:' + key })
+  plugins.push(plugin('review', review))
+  assert.match(view('client.fields', { extra: { 'wp:review:manager': 'Анна' } }), /value="Анна"/)
+  assert.equal(view('column.clients.review.manager', { extra: { 'wp:review:manager': 'Анна' } }), 'Анна')
+  assert.match(view('contract.actions', { balance: 100 }), /На проверку/)
+  assert.match(view('contract.actions', { balance: 100, stages: { review: { code: 'pending' } } }), /Завершить проверку/)
+  assert.equal(view('contract.actions', { balance: 0 }), '')
+  assert.throws(() => registry.formField('client', { id: 'manager', label: 'Дубль' }))
+  const finance = []
+  activateFinance({ ...contributions('finance', finance, new AbortController().signal), id: 'finance' })
+  plugins.push(plugin('finance', finance))
+  assert.match(view('contract.actions', { balance: 100 }), /Штраф 10%/)
+  assert.doesNotMatch(view('contract.actions', { balance: 100, stages: { finance: { code: 'fee' } } }), /Штраф/)
+  assert.equal(view('contract.actions', { balance: 0 }), '')
+  const { scheduleRows } = await server.ssrLoadModule('/src/schedule-rows.ts')
+  const rows = scheduleRows({ paid: 100, lines: [
+    { amount: 100, covered: 0, due: '2024-01-01' },
+    { amount: 100, covered: 100, due: '2024-02-01' },
+  ] }, '2024-01-02')
+  assert.deepEqual(rows.map(row => [row.covered, row.days]), [[0, 1], [100, 0]])
   const replace = { route: 'contract', mode: 'replace', render: () => 'custom', order: 0 }
   plugins.push(plugin('one', [replace]))
   assert.equal(view('contract', {}, 'original'), 'custom')

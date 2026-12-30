@@ -14,12 +14,7 @@ import (
 
 const maxAmount int64 = 999999999999
 
-type item struct {
-	Name     string `json:"name"`
-	Quantity int64  `json:"quantity"`
-	Buy      int64  `json:"buy"`
-	Sell     int64  `json:"sell"`
-}
+type item = sdk.PriceItem
 type terms struct {
 	Total   int64  `json:"total"`
 	Initial int64  `json:"initial"`
@@ -36,8 +31,12 @@ type plan struct {
 	Lines []line `json:"lines"`
 }
 type sale struct {
-	Extra  sdk.ExtraFields `json:"extra,omitempty"`
-	Client string          `json:"client_id"`
+	Received      *bool           `json:"initial_received,omitempty"`
+	Investor      string          `json:"investor_id"`
+	InitialMethod string          `json:"initial_method,omitempty"`
+	Quote         string          `json:"quote,omitempty"`
+	Extra         sdk.ExtraFields `json:"extra,omitempty"`
+	Client        string          `json:"client_id"`
 
 	Items      []item            `json:"items"`
 	New        []people.Identity `json:"new_guarantors"`

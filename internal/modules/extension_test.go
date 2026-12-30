@@ -134,16 +134,21 @@ func TestReferencePackage(t *testing.T) {
 	const rpc = "/workspace/plugins/{id}/{sha}/rpc/{method}"
 	sha := pkgs[0].SHA256
 	call(rpc, "normalize", sha, `{"code":" crm-12 "}`, 200, "CRM-12")
+	const httpPath = "/workspace/http/reference/normalize"
+	call(httpPath, "", "", `{"code":"abc"}`, 200, `"actor":"owner"`)
 	admin := ctx
 	ctx = context.WithValue(ctx, rbac.UserKey, rbac.User{ID: "limited"})
 	call(rpc, "normalize", sha, "{}", 404, "")
 	ctx = admin
 	call(rpc, "unknown", sha, "{}", 403, "")
 	call(rpc, "normalize", "stale", "{}", 404, "")
-	const invalid = `{"client_id":"00000000-0000-4000-8000-000000000003","signed":"2024-01-02","first":"2024-02-01","months":2,"initial":100,"items":[{"name":"Товар","quantity":2,"buy":200,"sell":301}],"extra":{"wp:reference:code":"!"}}`
+	const invalid = `{"investor_id":"00000000-0000-4000-8000-000000000001","client_id":"00000000-0000-4000-8000-000000000003","signed":"2024-01-02","first":"2024-02-01","months":2,"initial":100,"items":[{"name":"Товар","quantity":2,"buy":200,"sell":301}],"extra":{"wp:reference:code":"!"}}`
 	call("/sales/preview", "", "", invalid, 422, "Во внешнем номере")
+	discounted := strings.Replace(strings.Replace(invalid, "!", "DEMO-10", 1), `"initial":100`, `"initial":550`, 1)
+	call("/sales/preview", "", "", discounted, 422, "взнос")
 	if _, err = db.Exec("INSERT INTO workspace_plugins VALUES('reference',false)"); err != nil {
 		t.Fatal(err)
 	}
 	call(rpc, "normalize", sha, "{}", 404, "")
+	call(httpPath, "", "", "{}", 404, "")
 }

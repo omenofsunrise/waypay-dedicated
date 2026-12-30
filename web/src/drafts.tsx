@@ -99,7 +99,15 @@ export function useDraftForm<T>(
 
   return {
     clear,
-    formProps: { ref: form, onInput: () => changed(), onBlur: () => changed() },
+    formProps: {
+      ref: form,
+      // Rendering before a select's change event restores its previous value.
+      // Controlled selects already update the draft through their own state.
+      onInput: (event: React.FormEvent<HTMLFormElement>) => {
+        if (event.target instanceof HTMLInputElement) changed()
+      },
+      onBlur: () => changed(),
+    },
     notice: (
       <div className="line draft-notice">
         {notifyRestore && status === 'restored' && (

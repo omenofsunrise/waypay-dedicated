@@ -16,7 +16,7 @@ import {
   SearchX,
 } from 'lucide-react'
 import { api, date, field, message, useData } from './api'
-import { useWorkspace, type List } from './model'
+import { useColumns, useWorkspace, type List } from './model'
 import './client-list.css'
 import { useDraft, useDraftForm } from './drafts'
 import {
@@ -276,6 +276,7 @@ export function RecentClients() {
 }
 
 function ClientTable({ people }: { people: Person[] }) {
+  const columns = useColumns('clients')
   return (
     <table aria-label="Список клиентов">
       <thead>
@@ -284,6 +285,7 @@ function ClientTable({ people }: { people: Person[] }) {
           <th>Контакты</th>
           <th>Дата рождения</th>
           <th>Статус</th>
+          {columns.map(l => <th key={l.route}>{l.column?.label}</th>)}
           <th aria-label="Открыть" />
         </tr>
       </thead>
@@ -299,7 +301,7 @@ function ClientTable({ people }: { people: Person[] }) {
               key={p.id}
               onClick={(event) => {
                 if (
-                  (event.target as Element).closest('a') ||
+                  (event.target as Element).closest('a,button,input,select,textarea,[role=button]') ||
                   window.getSelection()?.toString()
                 )
                   return
@@ -337,6 +339,12 @@ function ClientTable({ people }: { people: Person[] }) {
               <td>
                 <ClientStatus person={p} />
               </td>
+              {columns.map(l => (
+                <td key={l.route} className="extension-cell">
+                  <span className="cl-mobile">{l.column?.label} · </span>
+                  <Page route={l.route} data={p} />
+                </td>
+              ))}
               <td>
                 <ChevronRight />
               </td>
@@ -522,37 +530,49 @@ function ClientForm({ p, cancel, onCreated, notifyRestore, reset }: EditorProps 
           <h2>Личные данные</h2>
         </div>
         <div className="fields">
-          <label>
-            Фамилия *
-            <NameInput name="last_name" value={p?.last_name} />
-          </label>
-          <label>
-            Имя *
-            <NameInput name="first_name" value={p?.first_name} />
-          </label>
-          <label>
-            Отчество
-            <NameInput name="middle_name" value={p?.middle_name} />
-          </label>
-          <label>
-            Дата рождения
-            <DateInput
-              max={today()}
-              name="birth_date"
-              defaultValue={p?.birth_date || ''}
-            />
-          </label>
-          <label>
-            Адрес регистрации
-            <input
-              name="registration_address"
-              defaultValue={p?.registration_address}
-            />
-          </label>
-          <label>
-            Место проживания
-            <input name="actual_address" defaultValue={p?.actual_address} />
-          </label>
+          <Page route="client.field.last_name" data={p}>
+            <label>
+              Фамилия *
+              <NameInput name="last_name" value={p?.last_name} />
+            </label>
+          </Page>
+          <Page route="client.field.first_name" data={p}>
+            <label>
+              Имя *
+              <NameInput name="first_name" value={p?.first_name} />
+            </label>
+          </Page>
+          <Page route="client.field.middle_name" data={p}>
+            <label>
+              Отчество
+              <NameInput name="middle_name" value={p?.middle_name} />
+            </label>
+          </Page>
+          <Page route="client.field.birth_date" data={p}>
+            <label>
+              Дата рождения
+              <DateInput
+                max={today()}
+                name="birth_date"
+                defaultValue={p?.birth_date || ''}
+              />
+            </label>
+          </Page>
+          <Page route="client.field.registration_address" data={p}>
+            <label>
+              Адрес регистрации
+              <input
+                name="registration_address"
+                defaultValue={p?.registration_address}
+              />
+            </label>
+          </Page>
+          <Page route="client.field.actual_address" data={p}>
+            <label>
+              Место проживания
+              <input name="actual_address" defaultValue={p?.actual_address} />
+            </label>
+          </Page>
         </div>
       </section>
       <section className="card padded">

@@ -25,3 +25,9 @@ export const Workspace = createContext<{
   refreshPlugins: () => void
 }>(null!)
 export const useWorkspace = () => useContext(Workspace)
+
+export function useColumns(table: 'clients' | 'payments' | 'schedule') {
+  const { plugins } = useWorkspace()
+  return plugins.flatMap(p => p.layers ?? []).filter(l => l.column?.table === table)
+    .sort((a, b) => a.order - b.order || a.route.localeCompare(b.route))
+}
