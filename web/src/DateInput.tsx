@@ -17,11 +17,12 @@ type Props = {
   min?: string
   max?: string
   required?: boolean
+  disabled?: boolean
   onDate?: (iso: string) => void
 }
 
 export function DateInput({
-  name, defaultValue = '', min = '0001-01-01', max = '9999-12-31', required, onDate,
+  name, defaultValue = '', min = '0001-01-01', max = '9999-12-31', required, disabled, onDate,
 }: Props) {
   const input = useRef<HTMLInputElement>(null)
   const popup = useRef<HTMLDialogElement>(null)
@@ -98,7 +99,7 @@ export function DateInput({
   return (
     <span className="date-field">
       <input ref={input} name={name} data-calendar="" inputMode="numeric"
-        placeholder={tr('calendar.placeholder')} autoComplete="off" required={required}
+        placeholder={tr('calendar.placeholder')} autoComplete="off" required={required} disabled={disabled}
         min={min} max={max} defaultValue={displayDate(defaultValue)}
         onKeyDown={e => {
           const field = e.currentTarget
@@ -121,7 +122,7 @@ export function DateInput({
         }}
       />
       <Ui id="calendar.open" data={name}>
-        <button type="button" aria-label={tr('calendar.open')} aria-haspopup="dialog"
+        <button type="button" disabled={disabled} aria-label={tr('calendar.open')} aria-haspopup="dialog"
           aria-expanded={!!view} aria-controls={view ? id : undefined} onClick={open}>
           <CalendarDays size={19} />
         </button>

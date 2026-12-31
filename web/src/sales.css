@@ -122,7 +122,7 @@
 .sale-investor-select svg {
   position: absolute;
   right: 14px;
-  top: 50%;
+  top: calc(var(--field, 46px) / 2);
   transform: translateY(-50%);
   color: var(--deep);
   pointer-events: none;
@@ -228,8 +228,32 @@
   color: var(--ink);
   font-size: 20px;
 }
-.sale-terms > .primary {
+.sale-calculation {
+  display: grid;
+  min-width: 0;
+  gap: 7px;
   align-self: end;
+}
+.sale-monthly {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 650;
+}
+.sale-monthly strong {
+  color: var(--deep);
+  font-size: 19px;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 980px) {
+  .sale-create .sale-calculation { grid-column: 1 / -1; }
+  .sale-create .sale-monthly { background: var(--soft); border-radius: 10px; padding: 12px; }
 }
 @media (min-width: 981px) {
   main:has(.sale-create:not([hidden])) {
@@ -288,7 +312,7 @@
     margin: 0;
     gap: var(--space) 20px;
   }
-  .sale-create .sale-terms .primary {
+  .sale-create .sale-calculation {
     grid-area: 2 / 3;
   }
   .sale-create .sale-products-footer button {
@@ -343,6 +367,7 @@
     padding: 5px;
     min-width: 32px;
   }
+  .sale-create .sale-terms label:has([name=months]) { grid-column: 1 / -1; }
   .sale-create .sale-terms label:has([name=first]) {
     grid-area: 1 / 2;
   }

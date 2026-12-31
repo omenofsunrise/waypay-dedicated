@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"waypay_dedicated/internal/modules/checks"
 	"waypay_dedicated/internal/rbac"
 	"waypay_dedicated/sdk"
 )
@@ -77,7 +78,7 @@ func TestSalePostgres(t *testing.T) {
  SELECT FROM information_schema.columns WHERE table_schema='sales' AND table_name='contracts' AND column_name='purchased')`).Scan(&removed); err != nil || !removed {
 		t.Fatalf("obsolete sales schema remains or check failed: %v", err)
 	}
-	_, err = db.Exec(`CREATE TABLE sales.workspace_plugins(module text,enabled bool);SET search_path=sales,public;` + stagesSQL + deferSQL + ledgerSQL + cashSQL + investorAccountsSQL + `
+	_, err = db.Exec(`CREATE TABLE sales.workspace_plugins(module text,enabled bool);SET search_path=sales,public;` + stagesSQL + deferSQL + ledgerSQL + cashSQL + investorAccountsSQL + budgetSQL + `
  INSERT INTO people.persons(last_name,first_name,middle_name,registration_address,actual_address) VALUES('Тест','Клиент','','',''),('Тест','Поручитель','','','');
  INSERT INTO people.clients(person_id,state) SELECT id,'blacklisted' FROM people.persons WHERE first_name='Клиент';`)
 	if err != nil {
@@ -378,4 +379,70 @@ INSERT INTO people.documents(person_id,kind,series,number,author,issuer) SELECT 
 	if _, err = db.Exec("UPDATE sales.schedule SET amount=1"); err == nil {
 		t.Fatal("mutable schedule")
 	}
+	const ownID = "00000000-0000-4000-8000-000000000001"
+	var partner string
+	if err = db.QueryRow("SELECT id FROM sales.investors WHERE investor_kind='person'").Scan(&partner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`INSERT INTO sales.investor_share_history(investor_id,effective_on,share,recorded_by)
+ VALUES ($1,'2024-01-02',0.60,'test'),($1,'2024-01-03',0.80,'test')`, partner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`INSERT INTO sales.cash_operations(id,kind,to_account_id,investor_id,amount,occurred_on,author)
+ SELECT gen_random_uuid(),'investment',account_id,id,10000,'2024-01-01','test' FROM sales.investors WHERE id=$1`, partner); err != nil {
+		t.Fatal(err)
+	}
+	key = "00000000-0000-4000-8000-000000000009"
+	external := strings.Replace(strings.Replace(body, "89001112233", "89001112237", 1), ownID, partner, 1)
+	if err = json.Unmarshal([]byte(call(m.sale, "/sales", external, 201)), &result); err != nil {
+		t.Fatal(err)
+	}
+	id = result.ID
+	key = "00000000-0000-4000-8000-000000000010"
+	call(m.payment, "/sales/"+id+"/payments", `{"method":"cash","paid_on":"2024-01-04","amount":251}`, 204)
+	if _, err = db.Exec(`INSERT INTO sales.cash_operations(id,kind,from_account_id,to_account_id,investor_id,amount,occurred_on,author)
+ SELECT gen_random_uuid(),k,account_id,dest,id,a,'2024-01-05','test' FROM sales.investors CROSS JOIN
+ (VALUES ('profit_payout',NULL::uuid,11),('profit_to_budget',(SELECT id FROM sales.company_budget),10)) x(k,dest,a)
+ WHERE id=$1`, partner); err != nil {
+		t.Fatal(err)
+	}
+	checkReport := func(owner string, want map[string]float64) {
+		t.Helper()
+		id = owner
+		var got map[string]any
+		if err = json.Unmarshal([]byte(call(m.investorReport, "/sales/investors/"+owner+"/report", "", 200)), &got); err != nil {
+			t.Fatal(err)
+		}
+		for k, v := range want {
+			if got[k] != v {
+				t.Errorf("%s got %v want %v", k, got[k], v)
+			}
+		}
+	}
+	checkReport(partner, map[string]float64{"percent": 80, "capital": 10000, "open_count": 1, "overdue": 251, "balance": 9930, "investor_expected": 121, "investor_current": 50, "company_expected": 81, "company_current": 30})
+	checkReport(ownID, map[string]float64{"partners_expected": 81, "partners_current": 30, "company_expected": 564, "company_current": 202, "open_count": 2, "overdue": 1062})
+	if list := call(m.list, "/sales?filter=investor_history&investor="+partner+"&limit=1", "", 200); !strings.Contains(list, result.ID) || !strings.Contains(list, `"total":1`) {
+		t.Fatal(list)
+	}
+
+	// First insert while the validation hook is running must invalidate an unrestricted preview.
+	if _, err = db.Exec("CREATE TEMP TABLE workspace_records(module text,entity text,id text,revision bigint,body jsonb)"); err != nil {
+		t.Fatal(err)
+	}
+	m.host.HasHooks = func(name string) bool { return name == "sales.v1.CheckContract" }
+	m.host.Execute = func(ctx context.Context, name string, op sdk.Operation, core func(json.RawMessage) (json.RawMessage, error)) (json.RawMessage, error) {
+		if name != "sales.v1.CheckContract" {
+			return base(ctx, name, op, core)
+		}
+		values, e := checks.InvestorValues(ctx, db, "investorterm", "agreements")
+		if e != nil || string(values) != "null" {
+			t.Fatal(e, string(values))
+		}
+		if _, e = db.Exec(`INSERT INTO workspace_records VALUES('investorterm','agreements',$1,1,'{"values":{"until":"2024-02-29"}}')`, partner); e != nil {
+			t.Fatal(e)
+		}
+		return core(op.Body)
+	}
+	call(m.sale, "/sales/preview", strings.Replace(external, "89001112237", "89001112238", 1), 409)
+
 }

@@ -3,6 +3,7 @@ package extensions
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -17,6 +18,7 @@ import (
 
 	"waypay_dedicated/internal/background"
 	"waypay_dedicated/internal/migrator"
+	"waypay_dedicated/internal/modules/checks"
 	"waypay_dedicated/sdk"
 )
 
@@ -209,11 +211,15 @@ func (m *externalModule) Register(ctx *sdk.Context) error {
 	}
 	for _, hook := range m.manifest.Hooks {
 		authorize := ctx.Authorize
+		db := ctx.DB
 		if err := ctx.RegisterHook(sdk.Hook{
 			Name: hook.Name, Point: hook.Point, Order: hook.Order, OnError: hook.OnError,
 			Handle: func(ctx context.Context, data json.RawMessage) (json.RawMessage, error) {
 				if hook.Policy != nil && !authorize(ctx, *hook.Policy, sdk.Attributes{Environment: map[string]string{"hook": hook.Point}, Resource: map[string]string{"module": m.manifest.ID}}) {
 					return nil, fmt.Errorf("hook access denied")
+				}
+				if hook.Point == "sales.v1.BeforeCheckContract" {
+					return m.checkContract(ctx, db, hook, data)
 				}
 				return m.callHook(ctx, hook, data)
 			},
@@ -248,6 +254,47 @@ func (m *externalModule) Register(ctx *sdk.Context) error {
 		}
 	}
 	return nil
+}
+
+func (m *externalModule) checkContract(ctx context.Context, db *sql.DB, hook HookDeclaration, data json.RawMessage) (json.RawMessage, error) {
+	records := map[string]json.RawMessage{}
+	for name, e := range m.manifest.Entities {
+		if e.Binding != "sales.investor" {
+			continue
+		}
+		values, err := checks.InvestorValues(ctx, db, m.manifest.ID, name)
+		if err != nil {
+			return nil, err
+		}
+		records[name] = values
+	}
+
+	if len(records) == 0 {
+		return m.callHook(ctx, hook, data)
+	}
+	// Only the owning hook sees these fields. Propagate its validation errors only.
+	var original map[string]json.RawMessage
+	if err := json.Unmarshal(data, &original); err != nil {
+		return nil, err
+	}
+	original["investor_records"], _ = json.Marshal(records)
+	payload, err := json.Marshal(original)
+	if err != nil {
+		return nil, err
+	}
+	out, err := m.callHook(ctx, hook, payload)
+	if err != nil {
+		return nil, err
+	}
+	var decision struct {
+		Errors []string `json:"errors"`
+	}
+	if json.Unmarshal(out, &decision) != nil || decision.Errors == nil {
+		return nil, fmt.Errorf("invalid investor check")
+	}
+	delete(original, "investor_records")
+	original["errors"], _ = json.Marshal(decision.Errors)
+	return json.Marshal(original)
 }
 
 func (m *externalModule) callHook(ctx context.Context, hook HookDeclaration, data json.RawMessage) (json.RawMessage, error) {

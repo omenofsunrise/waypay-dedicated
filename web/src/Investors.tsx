@@ -1,3 +1,4 @@
+import { InvestorReport } from './InvestorReport'
 import { useContextMenu } from './useContextMenu'
 import { tr, locale } from './terms'
 import { useSavedSearch } from './useSavedSearch'
@@ -9,7 +10,7 @@ import { editPhone, phonePattern } from './client-input'
 import { RublesInput } from './RublesInput'
 import { rubles } from './rubles'
 import { useState, type FormEvent } from 'react'
-import { Building2, Plus, UserRound, UsersRound, Wallet, Search, ArrowDownLeft, ArrowUpRight } from 'lucide-react'
+import { ChartColumn, Building2, Plus, UserRound, UsersRound, Wallet, Search, ArrowDownLeft, ArrowUpRight } from 'lucide-react'
 import { api, date, field, message, money } from './api'
 import { useWorkspace } from './model'
 import { Ui, Title, Page } from './Parts'
@@ -124,6 +125,9 @@ function InvestorCard({ item, budget }: { item: Investor; budget: string }) {
       </div>
       <div className="actions">
         {actions.button}
+        <Ui id="investor.report" data={item}>
+          <a className="primary" href={'#investors?report='+item.id}><ChartColumn />{tr('report.open')}</a>
+        </Ui>
         {can('sales.cash') && <Ui id="investor.journal" data={item}><button aria-expanded={journal} onClick={() => expand(!journal)}>{journal ? tr('investor.hide') : tr('investor.journal')}</button></Ui>}
         {!company && !item.archived_at && <Ui id="investor.share" data={item}><button onClick={() => toggle(!edit)}>{tr('investor.share')}</button></Ui>}
         {!company && <Ui id="investor.archive" data={item}><button onClick={archive}>{item.archived_at ? tr('investor.restore') : tr('investor.archive')}</button></Ui>}
@@ -146,6 +150,8 @@ function InvestorCard({ item, budget }: { item: Investor; budget: string }) {
 
 export function Investors({ query }: { query: URLSearchParams }) {
   const { can } = useWorkspace()
+  const report = query.get('report')
+  if (report) return <InvestorReport key={report} id={report} />
   const action = query.get('action')
   const operation = cashActions().find(([code]) => code === action)
   if (action === 'share' || (operation && can('sales.cash'))) {

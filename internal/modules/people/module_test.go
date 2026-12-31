@@ -53,7 +53,7 @@ INSERT INTO employees VALUES ('00000000-0000-4000-8000-000000000001');
 INSERT INTO persons(last_name,first_name,middle_name,registration_address,actual_address) VALUES ('Test','Name','','','');
 INSERT INTO staff SELECT p.id,e.id FROM persons p CROSS JOIN employees e;
 INSERT INTO roles SELECT id,'investor' FROM persons;
-`+strings.ReplaceAll(links, "public.employees", "people.employees")+extraFields); err != nil {
+`+strings.ReplaceAll(links, "public.employees", "people.employees")+extraFields+attachments); err != nil {
 		t.Fatal(err)
 	}
 	var linked bool
@@ -61,8 +61,9 @@ INSERT INTO roles SELECT id,'investor' FROM persons;
 		t.Fatal("missing migrated employee or role", err)
 	}
 	m := module{db: db}
+	actor := rbac.User{ID: "test"}
 	call := func(h http.HandlerFunc, method, path, id, body, typ string, code int) string {
-		r := httptest.NewRequest(method, path, strings.NewReader(body)).WithContext(context.WithValue(ctx, rbac.UserKey, rbac.User{ID: "test"}))
+		r := httptest.NewRequest(method, path, strings.NewReader(body)).WithContext(context.WithValue(ctx, rbac.UserKey, actor))
 		r.SetPathValue("id", id)
 		r.Header.Set("Content-Type", typ)
 		w := httptest.NewRecorder()
@@ -142,6 +143,44 @@ INSERT INTO roles SELECT id,'investor' FROM persons;
 		t.Fatal("wrong download")
 	}
 	call(m.archive, "PATCH", "/documents", doc.ID, `{"archived":true}`, "application/json", 200)
+	createWithDocs := func(content string, code int) string {
+		t.Helper()
+		var buf bytes.Buffer
+		multipartWriter := multipart.NewWriter(&buf)
+		multipartWriter.WriteField("person", strings.Replace(body, "8 900 111 22 33", "89000003333", 1))
+		multipartWriter.WriteField("document_count", "2")
+		for i, kind := range []string{"Паспорт", "Паспорт — страница регистрации"} {
+			prefix := fmt.Sprintf("doc:%d:", i)
+			multipartWriter.WriteField(prefix+"kind", kind)
+			if i == 0 {
+				multipartWriter.WriteField(prefix+"number", "001234")
+				multipartWriter.WriteField(prefix+"series", "0022")
+			}
+		}
+		file, _ := multipartWriter.CreateFormFile("doc:1:files", "page.pdf")
+		fmt.Fprint(file, content)
+		multipartWriter.Close()
+		return call(m.save, "POST", "/people", "", buf.String(), multipartWriter.FormDataContentType(), code)
+	}
+	createWithDocs("%PDF-1.4", 403)
+	actor.Permissions = []string{"documents.manage"}
+	createWithDocs("bad file", 422)
+	// Reusing the phone and document number verifies rollback of both inserts.
+	var created struct{ ID string }
+	json.Unmarshal([]byte(createWithDocs("%PDF-1.4", 200)), &created)
+	savedDocs := call(m.documents, "GET", "/documents", created.ID, "", "", 200)
+	if strings.Count(savedDocs, "001234") != 1 || !strings.Contains(savedDocs, "страница регистрации") || !strings.Contains(savedDocs, "page.pdf") {
+		t.Fatal(savedDocs)
+	}
+	// Unnumbered attachments on two clients must not collide.
+	b.Reset()
+	writer = multipart.NewWriter(&b)
+	writer.WriteField("kind", "Паспорт — страница регистрации")
+	f, _ = writer.CreateFormFile("files", "second.pdf")
+	fmt.Fprint(f, "%PDF-1.4")
+	writer.Close()
+	call(m.upload, "POST", "/people/"+id+"/documents", id, b.String(), writer.FormDataContentType(), 201)
+	actor.Permissions = nil
 	if _, err = db.Exec("CREATE TEMP TABLE workspace_plugins(module text,enabled bool)"); err != nil {
 		t.Fatal(err)
 	}

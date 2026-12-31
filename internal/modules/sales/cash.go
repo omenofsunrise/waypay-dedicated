@@ -20,6 +20,13 @@ var cashSQL string
 //go:embed investor_accounts.sql
 var investorAccountsSQL string
 
+//go:embed investor_report.sql
+var investorReportSQL string
+
+func (m *module) investorReport(w http.ResponseWriter, r *http.Request) {
+	m.query(w, r, investorReportSQL, r.PathValue("id"))
+}
+
 //go:embed budget.sql
 var budgetSQL string
 
@@ -36,6 +43,7 @@ func (m *module) registerCash(c *sdk.Context) error {
 		{"POST", "/sales/cash/{id}/reverse", "sales.reverse", m.reverse},
 		{"GET", "/sales/investors", "sales.investors", m.investors},
 		{"POST", "/sales/investors", "sales.investors", m.addInvestor},
+		{"GET", "/sales/investors/{id}/report", "sales.investors", m.investorReport},
 		{"GET", "/sales/investors/{id}/shares", "sales.investors", m.shareHistory},
 		{"POST", "/sales/investors/{id}/shares", "sales.investors", m.share},
 		{"PUT", "/sales/investors/{id}/archive", "sales.investors", m.archiveInvestor},

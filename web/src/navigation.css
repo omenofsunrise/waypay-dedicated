@@ -161,3 +161,7 @@ dialog.workspace-drawer {
   padding: 11px 14px;
   border-radius: 12px;
 }
+@media (max-width: 374px) {
+  /* Keep the brand's accessible name while leaving room for toolbar extensions. */
+  .workspace-header .brand span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; }
+}

@@ -55,7 +55,7 @@ export function useDraftForm<T>(
     const fields: Record<string, string> = { ...extras.current }
     // Include disabled fields during preview and submission.
     for (const input of form.current.querySelectorAll('input[name]')) {
-      if (!(input instanceof HTMLInputElement) || input.hasAttribute('data-price')) continue
+      if (!(input instanceof HTMLInputElement) || input.hasAttribute('data-price') || input.closest('[data-private]') || input.name.startsWith('doc:')) continue
       if (input.name.startsWith('wp:')) {
         const saved = extras.current[input.name]
         if (!restored.current.has(input) && saved !== undefined) input.value = saved

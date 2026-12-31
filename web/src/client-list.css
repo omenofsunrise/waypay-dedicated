@@ -308,3 +308,39 @@ dialog.client-menu:focus { outline: none; }
 @media (pointer: coarse) {
   button.client-more { min-width: 44px; min-height: 44px; }
 }
+
+.fields.client-addresses { grid-template-columns: repeat(auto-fit,minmax(min(100%,290px),1fr)); }
+.initial-documents { margin-top: 20px; min-width: 0; border-top: 1px solid var(--line); }
+.initial-documents summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 16px;
+  color: var(--deep);
+  font-weight: 700;
+  cursor: pointer;
+}
+.initial-documents summary::after { content: '+'; margin-left: auto; font-size: 20px; }
+.initial-documents[open] summary::after { content: '−'; }
+.initial-documents > .line { margin-top: 16px; }
+.initial-documents > .line small { flex: 1 1 260px; }
+.initial-document { display: flex; align-items: end; gap: 8px; }
+.initial-document .document-fields { min-width: 0; flex: 1; }
+.initial-document > button { padding: 0; color: var(--muted); }
+.fields.document-fields {
+  grid-template-columns: minmax(0,1.55fr) minmax(0,1fr) minmax(0,1fr);
+  gap: 14px;
+  align-items: end;
+}
+.document-fields input[type=file] { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.document-fields select { text-overflow: ellipsis; }
+@media (max-width: 1150px) {
+  .fields.document-fields { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .document-fields :is(.document-type,label:last-child) { grid-column: 1 / -1; }
+}
+@media (max-width: 600px) {
+  .fields.document-fields { grid-template-columns: minmax(0,1fr); }
+  .document-fields select { font-size: 14px; padding-inline: 8px; }
+  .initial-documents > .line { gap: 6px; }
+  .initial-documents > .line button { font-size: 13px; }
+}

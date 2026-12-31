@@ -1,0 +1,21 @@
+.investor-report { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.investor-report > * { min-width: 0; }
+.investor-report header strong { color: var(--deep); background: var(--soft); border-radius: 1em; padding: 8px 14px; }
+.report-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.report-metrics .card { padding: clamp(12px, 1.5vw, 22px); display: grid; gap: 12px; align-content: space-between; }
+.report-metrics small { display: flex; align-items: center; gap: 8px; }
+.report-metrics svg { color: var(--accent); width: 18px; flex: none; }
+.report-metrics b { font-size: clamp(17px, 1.6vw, 24px); }
+.report-late { color: var(--danger); }
+.investor-report .report-profit { table-layout: fixed; width: 100%; min-width: 0; border-collapse: collapse; }
+.report-profit :is(th,td) { text-align: right; white-space: normal; padding: 14px 10px; border-bottom: 1px solid var(--line); }
+.report-profit th:first-child { text-align: left; }
+.report-profit tbody tr:last-child > * { background: var(--soft); color: var(--deep); font-weight: 700; border: 0; }
+@media (max-width: 1050px) {
+  .report-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+}
+@media (max-width: 580px) {
+  .report-profit :is(th,td) { font-size: 13px; padding: 12px 3px; }
+  .report-metrics small { font-size: 12px; }
+  .report-metrics svg { display: none; }
+}

@@ -1,5 +1,6 @@
 import { useContextMenu } from './useContextMenu'
-import { ru } from './ru'
+import { DocumentFields, InitialDocuments, PassportNumbers } from './DocumentFields'
+import { kindLabel, withDocuments } from './documentTypes'
 import { tr } from './terms'
 import { Comments } from './Comments'
 import type { Summary } from './Contracts'
@@ -330,17 +331,21 @@ function ClientTable({ people }: { people: Person[] }) {
 }
 
 export function ClientContracts({ id, preview = false }: { id: string; preview?: boolean }) {
+  return <Ui id="client.contracts"><ContractHistory id={id} preview={preview} /></Ui>
+}
+
+export function ContractHistory({id,preview=false,investor=false}: {id:string; preview?:boolean; investor?:boolean}) {
   const { revision } = useWorkspace()
   const menu = useContextMenu('contract')
   const { data, more } = usePagedApi<ListPage<Summary>>(
-    '/sales?filter=client_history&client=' + encodeURIComponent(id), revision,
+    (investor ? '/sales?filter=investor_history&investor=' : '/sales?filter=client_history&client=') + encodeURIComponent(id), revision,
   )
-  return <Ui id="client.contracts"><section className="card padded client-contracts">
+  return <section className="card padded client-contracts">
     <div className="line">
-      <h2><FilePenLine />{tr('client.contracts')} {data && <small>{data.total}</small>}</h2>
-      {!preview && <Ui id="client.all_contracts"><a href={'#sales/list?client=' + id}>{tr('client.all_contracts')}</a></Ui>}
+      <h2><FilePenLine />{investor ? tr('report.contracts') : tr('client.contracts')} {data && <small>{data.total}</small>}</h2>
+      {!preview && !investor && <Ui id="client.all_contracts"><a href={'#sales/list?client=' + id}>{tr('client.all_contracts')}</a></Ui>}
     </div>
-    {data?.total === 0 && <small>{tr('client.no_contracts')}</small>}
+    {data?.total === 0 && <small>{investor ? tr('report.empty') : tr('client.no_contracts')}</small>}
     {data?.items.map(s => {
       const status = s.terminated_at ? tr('contract.terminated') : !s.balance ? tr('contract.closed') : s.overdue ? tr('contract.overdue') : tr('client.active')
       const tone = s.terminated_at || !s.balance ? 'ended' : s.overdue ? 'late' : ''
@@ -352,16 +357,17 @@ export function ClientContracts({ id, preview = false }: { id: string; preview?:
           <span className={'contract-status ' + tone}>{status}</span>
           {!preview && <ChevronRight />}
         </div>
+        {investor && <b>{s.customer}</b>}
         <span>{s.goods}</span>
         <small>{tr('client.total')} {money(s.total)}{!s.terminated_at && (" " + tr('client.balance') + " ") + money(s.balance)}</small>
-        {preview && !s.terminated_at && s.overdue > 0 && <strong className="sale-late">{tr('client.overdue_amount')} {money(s.overdue)}</strong>}
+        {(preview || investor) && !s.terminated_at && s.overdue > 0 && <strong className="sale-late">{tr('client.overdue_amount')} {money(s.overdue)}</strong>}
       </a>
       return actions.button ? <div key={s.id} className="contract-with-menu" onContextMenu={actions.context}>
         {link}{actions.button}
       </div> : link
     })}
     {more}
-  </section></Ui>
+  </section>
 }
 
 function Profile({ p }: { p: Person }) {
@@ -447,7 +453,7 @@ function ClientForm({ p, cancel, onCreated, kind = 'client', notifyRestore, rese
       (c.kind === 'phone' || c.kind === 'email') &&
       typeof c.value === 'string' && typeof c.primary === 'boolean'),
   )
-  const { reload } = useWorkspace()
+  const { reload, can } = useWorkspace()
   const [contacts, set] = useState<Contact[]>(() =>
     storage.initial.data?.extra ?? (p?.contacts || []).map((c) =>
       c.kind === 'phone' && /^\+7\d{10}$/.test(c.value)
@@ -475,8 +481,8 @@ function ClientForm({ p, cancel, onCreated, kind = 'client', notifyRestore, rese
     try {
       const result = await api<{ id: string }>(
         p ? '/people/' + p.id : '/people',
-        {
-          ...Object.fromEntries([...d].filter(([key]) => !key.startsWith('wp:'))),
+        withDocuments({
+          ...Object.fromEntries([...d].filter(([key]) => !key.startsWith('wp:') && !key.startsWith('doc:'))),
           extra: extraFields(d),
           client: p ? field(d, 'client') : 'active',
           roles: p?.roles ?? (kind === 'guarantor' ? ['guarantor'] : []),
@@ -486,7 +492,7 @@ function ClientForm({ p, cancel, onCreated, kind = 'client', notifyRestore, rese
             ? field(d, 'employee_id')
             : p?.employee_id || '',
           revision: p?.revision || 0,
-        },
+        }, d),
         p ? 'PUT' : 'POST',
       )
       reload()
@@ -543,6 +549,11 @@ function ClientForm({ p, cancel, onCreated, kind = 'client', notifyRestore, rese
               />
             </label>
           </Page>
+          {!p && can('documents.manage') && <Page route="client.passport" data={{ kind }}>
+            <PassportNumbers />
+          </Page>}
+        </div>
+        <div className="fields client-addresses">
           <Page route="client.field.registration_address" data={p}>
             <label>
               {tr('client.field.registration_address')}
@@ -559,6 +570,9 @@ function ClientForm({ p, cancel, onCreated, kind = 'client', notifyRestore, rese
             </label>
           </Page>
         </div>
+        {!p && can('documents.manage') && <Page route="client.documents" data={{ kind }}>
+          <InitialDocuments />
+        </Page>}
       </section>
       <section className="card padded">
         <div className="line">
@@ -661,7 +675,7 @@ function ClientForm({ p, cancel, onCreated, kind = 'client', notifyRestore, rese
   )
 }
 function Documents({ id }: { id: string }) {
-  const { can, revision, reload } = useWorkspace()
+  const { can, revision, reload, plugins } = useWorkspace()
   const menu = useContextMenu('document')
   const [adding, show] = useState(false),
     [busy, wait] = useState(false),
@@ -710,39 +724,7 @@ function Documents({ id }: { id: string }) {
       </div>
       {adding && (
         <form onSubmit={upload}>
-          <div className="fields">
-            <label>
-              {tr('document.kind')}
-              <Ui id="document.kind"><input name="kind" defaultValue={ru['document.passport']} required /></Ui>
-            </label>
-            <label>
-              {tr('document.series')}
-              <Ui id="document.series"><input name="series" /></Ui>
-            </label>
-            <label>
-              {tr('document.number')}
-              <Ui id="document.number"><input name="number" required /></Ui>
-            </label>
-            <label>
-              {tr('document.issued_on')}
-              <Ui id="document.issued_on"><DateInput max={today()} name="issued_on" /></Ui>
-            </label>
-            <label>
-              {tr('document.issuer')}
-              <Ui id="document.issuer"><input name="issuer" /></Ui>
-            </label>
-            <label>
-              {tr('document.files')}
-              <Ui id="document.files">
-                <input
-                  type="file"
-                  multiple
-                  name="files"
-                  accept="image/png,image/jpeg,application/pdf"
-                />
-              </Ui>
-            </label>
-          </div>
+          <DocumentFields />
           <Ui id="document.save">
             <button disabled={busy} className="primary">
               {tr('document.save')}
@@ -761,7 +743,7 @@ function Documents({ id }: { id: string }) {
           return <div className="doc" key={d.id} onContextMenu={actions.context}>
             <div className="line">
               <b>
-                {d.kind} {d.series} {d.number} {d.archived && tr('document.archived')}
+                {kindLabel(d.kind,plugins)} {d.series} {d.number} {d.archived && tr('document.archived')}
               </b>
               {can('documents.manage') && (
                 <Ui id="document.archive" data={d}>
@@ -784,9 +766,9 @@ function Documents({ id }: { id: string }) {
               )}
               {actions.button}
             </div>
-            <small>
-              {date(d.issued_on)} {d.issuer}
-            </small>
+            {(d.issued_on || d.issuer) && <small>
+              {d.issued_on && date(d.issued_on)} {d.issuer}
+            </small>}
             <div className="actions">
               {d.files.map((f) => (
                 <Ui key={f.id} id="document.download" data={f}>

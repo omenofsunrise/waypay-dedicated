@@ -5,9 +5,12 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"io"
+	"mime"
 	"net/http"
 	"net/mail"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -44,6 +47,15 @@ func (*module) Manifest() sdk.Manifest {
 
 const extraFields = `ALTER TABLE people.persons ADD COLUMN extra jsonb NOT NULL DEFAULT '{}' CHECK (octet_length(extra::text)<=131072);`
 
+const attachments = `
+ALTER TABLE people.documents DROP CONSTRAINT documents_number_check;
+ALTER TABLE people.documents ADD CONSTRAINT documents_number_check
+ CHECK (kind <> 'Паспорт' OR btrim(number)<>'');
+DROP INDEX people.active_document;
+CREATE UNIQUE INDEX active_document ON people.documents(kind,series,number)
+ WHERE NOT archived AND btrim(number)<>'';
+`
+
 func (m *module) Register(c *sdk.Context) error {
 	m.db = c.DB
 	m.host = c
@@ -57,6 +69,9 @@ func (m *module) Register(c *sdk.Context) error {
 		return err
 	}
 	if err := comments.Clients(c); err != nil {
+		return err
+	}
+	if err := c.Migrations.Register(sdk.Migration{Version: 5, Name: "document_attachments", UpSQL: attachments}); err != nil {
 		return err
 	}
 	for _, a := range []struct {
@@ -212,7 +227,31 @@ func (c *card) validate() string {
 }
 func (m *module) save(w http.ResponseWriter, r *http.Request) {
 	var c card
-	if httpapi.DecodeJSON(w, r, &c) != nil {
+	documentCount := 0
+	input := r
+	if typ, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); typ == "multipart/form-data" {
+		u, _ := r.Context().Value(rbac.UserKey).(rbac.User)
+		if r.Method != http.MethodPost || !rbac.NewEngine().Can(u, "documents.manage") {
+			httpapi.WriteError(w, 403, "Недостаточно прав")
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 21<<20)
+		if r.ParseMultipartForm(5<<20) != nil {
+			httpapi.WriteError(w, 400, "Проверьте файлы и размер запроса")
+			return
+		}
+		defer r.MultipartForm.RemoveAll()
+		count, err := strconv.Atoi(r.PostForm.Get("document_count"))
+		if err != nil || count < 1 || count > 10 {
+			httpapi.WriteError(w, 400, "Проверьте количество документов")
+			return
+		}
+		documentCount = count
+		// Keep attachments and passport details outside the person hook payload.
+		input = r.WithContext(r.Context())
+		input.Body = io.NopCloser(strings.NewReader(r.PostForm.Get("person")))
+	}
+	if httpapi.DecodeJSON(w, input, &c) != nil {
 		httpapi.WriteError(w, 400, "Некорректная карточка")
 		return
 	}
@@ -301,6 +340,11 @@ func (m *module) save(w http.ResponseWriter, r *http.Request) {
 		exec("UPDATE people.clients SET state='archived' WHERE person_id=$1", id)
 	}
 	if err == nil {
+		for i := range documentCount {
+			if _, ok := insertDocument(w, r, tx, id, "doc:"+strconv.Itoa(i)+":"); !ok {
+				return
+			}
+		}
 		err = tx.Commit()
 	}
 	if err != nil {

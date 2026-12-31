@@ -39,6 +39,7 @@ export const serverMessages = {
   'server.restore_first': "Сначала восстановите клиента из архива",
   'server.restored': "Клиент уже вне архива",
   'server.unknown_action': "Неизвестное действие",
+  'server.document_count': 'Проверьте количество документов',
   'server.document_status': "Укажите статус документа",
   'server.files': "Проверьте файлы и размер запроса",
   'server.document': "Проверьте реквизиты. Допустимо до четырёх файлов",

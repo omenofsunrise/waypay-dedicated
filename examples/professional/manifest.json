@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "id": "professional",
+  "version": "1.0.0",
+  "kernel_api": ">=1.0.0 <2.0.0",
+  "platform": { "os": "darwin", "arch": "arm64" },
+  "requires": { "workspace": "*", "sales": "*" },
+  "permissions": ["sales.read"],
+  "ui": { "api": 2, "title": "Профессиональная терминология", "permission": "sales.read" }
+}

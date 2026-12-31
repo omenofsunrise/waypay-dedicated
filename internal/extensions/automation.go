@@ -91,7 +91,7 @@ func (m Manifest) validateAutomations(subs, workers map[string]bool) error {
 			}
 			if step.Create != "" {
 				e, ok := m.Entities[step.Create]
-				if !ok || (len(e.States) > 0 && !slices.Contains(e.States[step.State], "")) || (len(e.States) == 0 && step.State != "") {
+				if !ok || e.Binding != "" || (len(e.States) > 0 && !slices.Contains(e.States[step.State], "")) || (len(e.States) == 0 && step.State != "") {
 					return invalid()
 				}
 				for k := range step.Values {

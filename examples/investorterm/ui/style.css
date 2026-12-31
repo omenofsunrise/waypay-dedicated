@@ -1,0 +1,15 @@
+.iterm, .iterm-actions, .iterm-error {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+}
+.iterm {
+  justify-content: space-between; padding: 14px 16px;
+  background: var(--paper); border-radius: 12px;
+}
+.iterm strong, .iterm-hint { display: block; margin-top: 5px; color: var(--deep); }
+.iterm label { min-width: 0; max-width: 100%; }
+.iterm input { width: 100%; min-width: 0; }
+.iterm-error { color: var(--danger); }
+@media (max-width: 560px) {
+  .iterm label, .iterm-actions { width: 100%; }
+  .iterm button { flex: 1 1 auto; }
+}

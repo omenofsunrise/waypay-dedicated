@@ -1,3 +1,4 @@
+import { kindLabel } from './documentTypes'
 import { tr } from './terms'
 import { Ui } from './Parts'
 import { useLayoutEffect, useRef, useState } from 'react'
@@ -24,7 +25,7 @@ export function PersonSummary({ person: p }: { person: PreviewPerson }) {
 export function ClientInfo({ person, onPick, customer = true, compact }: {
   person: PreviewPerson; onPick?: () => void; customer?: boolean; compact?: boolean
 }) {
-  const { can, revision } = useWorkspace()
+  const { can, revision, plugins } = useWorkspace()
   const ref = useRef<HTMLDialogElement>(null)
   const [open, show] = useState(false)
   useLayoutEffect(() => {
@@ -64,7 +65,7 @@ export function ClientInfo({ person, onPick, customer = true, compact }: {
             {p.actual_address && <span><MapPin />{tr('preview.address')} {p.actual_address}</span>}
             {p.registration_address && <span><MapPin />{tr('preview.registration')} {p.registration_address}</span>}
             {docs.data?.items.filter(d => !d.archived).map(d =>
-              <span key={d.id}><IdCard />{d.kind} {d.series} {d.number}</span>)}
+              <span key={d.id}><IdCard />{kindLabel(d.kind,plugins)} {d.series} {d.number}</span>)}
             {(fresh.error || docs.error) && <p role="alert">{fresh.error || docs.error}</p>}
           </div>
           {p.client_id && <>

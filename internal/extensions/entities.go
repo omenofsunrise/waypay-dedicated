@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,7 +22,10 @@ import (
 	"waypay_dedicated/sdk"
 )
 
+var investorID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
 type Entity struct {
+	Binding     string                 `json:"binding,omitempty"`
 	FixedValues bool                   `json:"fixed_values,omitempty"`
 	Read        string                 `json:"read"`
 	Write       string                 `json:"write"`
@@ -45,6 +49,13 @@ func (m Manifest) validateEntities(perms map[string]bool) error {
 		return errors.New("entities require workspace")
 	}
 	for name, e := range m.Entities {
+		if e.Binding != "" {
+			_, sales := m.Requires["sales"]
+			field := e.Fields["investor_id"]
+			if e.Binding != "sales.investor" || !sales || e.Read != "sales.read" || e.Write != "sales.investors" || field.Type != "text" || !field.Required {
+				return fmt.Errorf("invalid investor binding for %s", name)
+			}
+		}
 		if !paymentCode.MatchString(name) || !perms[e.Read] || !perms[e.Write] || len(e.Fields) == 0 || len(e.Fields) > 100 || len(e.States) > 100 {
 			return fmt.Errorf("invalid entity %q or permissions", name)
 		}
@@ -196,8 +207,44 @@ func (s *entityStore) serve(w http.ResponseWriter, r *http.Request, name string,
 	old := ""
 	var previous record
 	conflict := func() { httpapi.WriteError(w, 409, "Запись изменилась. Обновите список") }
+	if e.Binding == "sales.investor" {
+		// Serialize edits (including the first insert) with sales' FOR SHARE lock.
+		key := rec.Values["investor_id"]
+		if !investorID.MatchString(key) || (!create && input.ID != key) {
+			httpapi.WriteError(w, 422, "Проверьте инвестора")
+			return
+		}
+		rec.ID = key
+		if tx != nil {
+			var id string
+			err := tx.QueryRowContext(ctx, "SELECT id FROM sales.investors WHERE id=$1 AND investor_kind='person' AND archived_at IS NULL FOR UPDATE", key).Scan(&id)
+			if errors.Is(err, sql.ErrNoRows) {
+				httpapi.WriteError(w, 422, "Выберите действующего стороннего инвестора")
+				return
+			}
+			if err != nil {
+				fail()
+				return
+			}
+		}
+		if create {
+			_, exists := s.preview[name][key]
+			if tx != nil {
+				if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM workspace_records WHERE module=$1 AND entity=$2 AND id=$3)", s.module, name, key).Scan(&exists); err != nil {
+					fail()
+					return
+				}
+			}
+			if exists {
+				conflict()
+				return
+			}
+		}
+	}
 	if create {
-		rec.ID = rand.Text()
+		if e.Binding == "" {
+			rec.ID = rand.Text()
+		}
 	} else {
 		var rev int64
 		if tx == nil {

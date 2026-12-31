@@ -1,3 +1,4 @@
+import { kindLabel } from './documentTypes'
 import { tr } from './terms'
 import { useState, type FormEvent } from 'react'
 import { Cake, Home, IdCard, Mail, Phone, Plus } from 'lucide-react'
@@ -58,7 +59,7 @@ function AddContact({ person: p, done }: { person: Person; done: () => void }) {
 export function ContractPerson({ id, name, client = false, locked = false }: {
   id: string; name: string; client?: boolean; locked?: boolean
 }) {
-  const { can, revision } = useWorkspace()
+  const { can, revision, plugins } = useWorkspace()
   const [adding, add] = useState(false)
   const path = '/people/' + id
   const { data: p, error } = useData<Person>(can('people.read') ? path : null, revision)
@@ -80,7 +81,7 @@ export function ContractPerson({ id, name, client = false, locked = false }: {
         <div className="deal-fact"><Home /><span><small>{tr('contact.registration_address')}</small>{p.registration_address || '—'}</span></div>
         {docs.error && <span role="alert">{docs.error}</span>}
         {documents?.map(d => (
-          <div className="deal-fact" key={d.id}><IdCard /><span><small>{d.kind}</small>{d.series} {d.number}</span></div>
+          <div className="deal-fact" key={d.id}><IdCard /><span><small>{kindLabel(d.kind,plugins)}</small>{d.series} {d.number}</span></div>
         ))}
         {documents?.length === 0 && <small>{tr('contact.no_documents')}</small>}
       </section>

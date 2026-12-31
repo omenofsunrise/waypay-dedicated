@@ -22,7 +22,7 @@ import { ClientEditor, type Person } from './Clients'
 import { useDraft, useDraftForm } from './drafts'
 import { rubles } from './rubles'
 import { RublesInput } from './RublesInput'
-import { calculateDeposit, calculatePrice, emptyPrice, type Deposit, type Price, type Unit } from './pricing'
+import { calculateDeposit, calculatePrice, monthlyPayment, emptyPrice, type Deposit, type Price, type Unit } from './pricing'
 import './sales.css'
 import './deal.css'
 
@@ -273,6 +273,8 @@ function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () 
     value: storage.initial.data?.fields.initial ?? '0',
   })
   const initial = calculateDeposit(total, deposit)
+  const [months, setMonths] = useState(storage.initial.data?.fields.months ?? '12')
+  const monthly = monthlyPayment(total, initial.amount, Number(months))
   const [review, setReview] = useState<{
     draft: Draft
     plan: Plan & { guarantors: string[] }
@@ -660,7 +662,7 @@ function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () 
                       />
                     </label>
                   </Page>
-                  <Page route="contract.field.months" data={{ signed, total }}>
+                  <Page route="contract.field.months" data={{ signed, total, value: months, onEdit: setMonths }}>
                     <label>
                       {tr('contract.field.months')}
                       <input
@@ -668,12 +670,21 @@ function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () 
                         min="1"
                         max="120"
                         name="months"
-                        defaultValue="12"
+                        value={months}
+                        onChange={e => setMonths(e.target.value)}
                         required
                       />
                     </label>
                   </Page>
-                  <Ui id="contract.calculate"><button className="primary">{tr('contract.calculate')} <ChevronRight /></button></Ui>
+                  <div className="sale-calculation">
+                    <Ui id="contract.monthly" data={{ total, initial: initial.amount, months: Number(months), monthly }}>
+                      <output className="sale-monthly" aria-live="polite" title={tr('contract.monthly_hint')}>
+                        <span>{tr('contract.monthly')}</span>
+                        <strong>{monthly === null ? '—' : '≈ ' + money(monthly)}</strong>
+                      </output>
+                    </Ui>
+                    <Ui id="contract.calculate"><button className="primary">{tr('contract.calculate')} <ChevronRight /></button></Ui>
+                  </div>
                 </div>
               </section>
               <Page route="contract.create.fields" data={{ signed, total }} />
@@ -807,7 +818,7 @@ function Details({ id, query }: { id: string; query: URLSearchParams }) {
   const { data: s, error } = useData<Contract>(path + '?limit=30' + (terminated ? '&filter=terminated' : ''), revision)
   const home = query.get('from') === 'overview'
   const returnTo = home ? '#overview' : returnList ? '#' + returnList : '#sales/list?' + query
-  const backLabel = home ? tr('contract.home') : returnList?.startsWith('clients/') ? tr('contract.back_client') : returnList === 'investors' ? tr('contract.finance') : tr('contract.back')
+  const backLabel = home ? tr('contract.home') : returnList?.startsWith('clients/') ? tr('contract.back_client') : returnList?.startsWith('investors') ? tr('contract.finance') : tr('contract.back')
   const termination = useRef<HTMLDialogElement>(null)
   const [terminationError, setTerminationError] = useState('')
   async function terminate() {

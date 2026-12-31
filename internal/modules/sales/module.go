@@ -173,7 +173,7 @@ func (m *module) list(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	filter := q.Get("filter")
 	switch filter {
-	case "", "all", "mine", "overdue", "archive", "terminated", "client_history":
+	case "", "all", "mine", "overdue", "archive", "terminated", "client_history", "investor_history":
 	default:
 		httpapi.WriteError(w, 400, "Неизвестный фильтр рассрочек")
 		return
@@ -183,6 +183,7 @@ func (m *module) list(w http.ResponseWriter, r *http.Request) {
  SELECT s.*,coalesce((SELECT jsonb_object_agg(module,to_jsonb(x)-'contract_id'-'module') FROM sales.current_stages x WHERE x.contract_id=s.id AND module=ANY($8::text[])),'{}') stages FROM sales.funded_contracts s WHERE
  ($9='' OR EXISTS(SELECT FROM sales.current_stages x WHERE x.contract_id=s.id AND x.module=ANY($8::text[]) AND x.module||':'||x.code=$9)) AND
  CASE $5::text
+ WHEN 'investor_history' THEN $10<>'' AND s.investor_id=nullif($10,'')::uuid
  WHEN 'client_history' THEN $2<>''
  WHEN 'terminated' THEN terminated_at IS NOT NULL
  WHEN 'archive' THEN terminated_at IS NULL AND balance=0
@@ -193,7 +194,7 @@ func (m *module) list(w http.ResponseWriter, r *http.Request) {
  AND strpos(lower(customer||' '||goods||' '||number::text),lower($1))>0
  AND ($2='' OR client_id=nullif($2,'')::uuid))
  SELECT json_build_object('total',(SELECT count(*) FROM matches),'items',coalesce(json_agg(t ORDER BY number DESC),'[]'))
- FROM (SELECT * FROM matches ORDER BY number DESC LIMIT $3 OFFSET $4)t`, strings.TrimSpace(q.Get("search")), q.Get("client"), p.Limit, p.Offset, filter, actor, q.Get("favorite") == "true", m.stageModules(), q.Get("stage"))
+ FROM (SELECT * FROM matches ORDER BY number DESC LIMIT $3 OFFSET $4)t`, strings.TrimSpace(q.Get("search")), q.Get("client"), p.Limit, p.Offset, filter, actor, q.Get("favorite") == "true", m.stageModules(), q.Get("stage"), q.Get("investor"))
 }
 func (m *module) detail(w http.ResponseWriter, r *http.Request) {
 	const relatedRows = `coalesce((SELECT json_agg(x ORDER BY number DESC) FROM (
@@ -330,7 +331,8 @@ func (m *module) sale(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Lines = p.Lines
-	if !checks.Allow(ctx, w, m.host, "sales.v1.CheckContract", "", key, s) {
+	checkCtx, snapshot := checks.WithInvestor(ctx, s.Investor)
+	if !checks.Allow(checkCtx, w, m.host, "sales.v1.CheckContract", "", key, s) {
 		return
 	}
 	tx, err := m.host.DB.BeginTx(ctx, nil)
@@ -347,6 +349,13 @@ func (m *module) sale(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		fail(w, err)
+		return
+	}
+	if same, err := snapshot.Current(ctx, tx); err != nil {
+		fail(w, err)
+		return
+	} else if !same {
+		httpapi.WriteError(w, 409, "Условия инвестора изменились. Рассчитайте график ещё раз")
 		return
 	}
 	var customer, person string

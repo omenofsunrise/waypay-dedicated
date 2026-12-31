@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "id": "investorterm",
+  "version": "1.0.1",
+  "kernel_api": ">=1.0.0 <2.0.0",
+  "platform": { "os": "darwin", "arch": "arm64" },
+  "requires": { "workspace": "*", "sales": "*" },
+  "permissions": ["sales.read", "sales.investors", "sales.create"],
+  "ui": { "api": 2, "title": "Срок договора инвестора", "permission": "sales.read", "css": true },
+  "entities": {
+    "agreements": {
+      "binding": "sales.investor",
+      "read": "sales.read",
+      "write": "sales.investors",
+      "fields": {
+        "investor_id": { "type": "text", "required": true },
+        "until": { "type": "date" }
+      }
+    }
+  },
+  "hooks": [
+    { "point": "sales.v1.BeforeCheckContract", "name": "deadline", "order": 10, "on_error": "abort" }
+  ]
+}

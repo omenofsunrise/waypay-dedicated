@@ -68,3 +68,12 @@ export function calculateDeposit(total: number, deposit: Deposit) {
     percent: base ? display(rounded(value * 10000n, base)) : '',
   }
 }
+
+// The standard schedule allocates the remaining kopecks to the first months.
+export function monthlyPayment(total: number, advance: string, months: number) {
+  const deposit = hundredths(advance || '0')
+  if (!Number.isSafeInteger(total) || total < 1 || total > 999999999999 ||
+      !Number.isInteger(months) || months < 1 || months > 120 ||
+      deposit === null || deposit < 0n || deposit > BigInt(total - months)) return null
+  return Math.ceil((total - Number(deposit)) / months)
+}

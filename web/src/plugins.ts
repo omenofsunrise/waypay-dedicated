@@ -1,3 +1,4 @@
+import { documentTypeRegistry } from './documentTypes'
 import { notificationClient } from './notifications'
 import { themeRegistry } from './theme'
 import { widgetRegistry, type Registration as WidgetRegistration } from './widgets'
@@ -6,6 +7,7 @@ import { searchRegistry, type SearchProvider } from './searchProviders'
 import { menuRegistry, type MenuRegistration } from './contextMenus'
 import { tr, installTerms, termRegistry } from './terms'
 import { elements, type ElementDescriptor } from './elements'
+import { DateInput } from './DateInput'
 import { ListEnd } from './ListEnd'
 import { useInfiniteList } from './InfiniteList'
 import { entityClient } from './entities'
@@ -110,6 +112,7 @@ export type Layer = {
 }
 export type ExtensionContext = Contributions & {
   notification: ReturnType<typeof notificationClient>['notification']
+  documentType: ReturnType<typeof documentTypeRegistry>['documentType']
   theme: ReturnType<typeof themeRegistry>['theme']
   widget: ReturnType<typeof widgetRegistry>['widget']
   command: ReturnType<typeof commandRegistry>['command']
@@ -122,6 +125,7 @@ export type ExtensionContext = Contributions & {
   apiVersion: 1 | 2
   call: <T = unknown>(module: string, method: string, body?: object, key?: string) => Promise<T>
   field: (name: string) => string
+  DateInput: typeof DateInput
   ListEnd: typeof ListEnd
   useInfiniteList: typeof useInfiniteList
   Point: typeof Page
@@ -163,6 +167,7 @@ function mountedView(mount: HTMLElement) {
 }
 export type Loaded = {
   menus?: MenuRegistration[]
+  documentTypes?: ReturnType<typeof documentTypeRegistry>['documentTypes']
   themes?: ReturnType<typeof themeRegistry>['themes']
   widgets?: WidgetRegistration[]
   commands?: Registration[]
@@ -183,6 +188,7 @@ async function load(
   const layers: Layer[] = []
   const views: Loaded['views'] = {}
   const controller = new AbortController()
+  const { documentTypes, documentType } = documentTypeRegistry(p.id, controller.signal)
   const notices = notificationClient(p.id,p.sha256,controller.signal)
   const { themes, theme } = themeRegistry(controller.signal)
   const { widgets, widget } = widgetRegistry(p.id, p.ui.permission, controller.signal)
@@ -205,6 +211,7 @@ async function load(
     const context: ExtensionContext = {
       ...contributions(p.id, layers, controller.signal),
       elements,
+      documentType,
       notification: notices.notification,
       theme,
       widget,
@@ -219,6 +226,7 @@ async function load(
         if (!/^[a-z][a-z0-9_-]*$/.test(name)) throw Error(tr('extension.field'))
         return 'wp:' + p.id + ':' + name
       },
+      DateInput,
       ListEnd,
       useInfiniteList,
       Point: Page,
@@ -309,7 +317,7 @@ async function load(
     if (!alive()) return { plugin: p, views: {} }
     if (!Object.keys(views).length && mount.hasChildNodes())
       views.overview = mountedView(mount)
-    if (!notices.used && !themes.length && !widgets.length && !commands.length && !providers.length && !menus.length && !registryTerms.layers.length && !layers.length && !Object.keys(views).length)
+    if (!documentTypes.length && !notices.used && !themes.length && !widgets.length && !commands.length && !providers.length && !menus.length && !registryTerms.layers.length && !layers.length && !Object.keys(views).length)
       throw Error(tr('extension.empty'))
     if (css) {
       const sheet = new CSSStyleSheet()
@@ -321,7 +329,7 @@ async function load(
         )
       })
     }
-    return { plugin: p, views, layers, themes: themes.slice(), widgets: widgets.slice(), commands: commands.slice(), providers: providers.slice(), menus: menus.slice(), terms: registryTerms.layers.slice() }
+    return { plugin: p, views, layers, documentTypes: documentTypes.slice(), themes: themes.slice(), widgets: widgets.slice(), commands: commands.slice(), providers: providers.slice(), menus: menus.slice(), terms: registryTerms.layers.slice() }
   } catch (e) {
     abort()
     return { plugin: p, views: {}, error: message(e) }
