@@ -7,7 +7,7 @@
 }
 .finance-form fieldset { align-items: end; }
 .finance-grid > div, .finance-grid .account-card {
-  background: white;
+  background: var(--surface);
   padding: 18px;
   border-radius: 14px;
   border: 1px solid var(--line);
@@ -28,7 +28,7 @@
 .finance-row > :last-child { text-align: right; }
 .finance-card details .finance-row { margin-top: 10px; }
 .finance-form [role=alert] { margin-top: 12px; }
-button.reverse-link { border: 0; background: transparent; padding: 0; min-height: 28px; color: #b42318; font-size: 13px; }
+button.reverse-link { border: 0; background: transparent; padding: 0; min-height: 28px; color: var(--danger); font-size: 13px; }
 .finance-row .reverse-link { margin-left: auto; }
 .reverse-dialog { width: min(460px, 95vw); text-align: left; color: var(--ink); }
 .reversed-payment td { background: var(--paper); color: var(--muted); }
@@ -47,16 +47,16 @@ button.reverse-link { border: 0; background: transparent; padding: 0; min-height
   max-width: 100%;
   border: 1px solid var(--line);
   border-radius: 14px;
-  background: white;
+  background: var(--surface);
 }
 .finance-tabs button { flex: 1 0 auto; border: 0; color: var(--muted); min-height: 40px; }
-.finance-tabs button[aria-pressed=true] { color: white; background: var(--accent); }
+.finance-tabs button[aria-pressed=true] { color: var(--on-accent); background: var(--accent); }
 .finance-card > .finance-grid > div:first-child { background: var(--soft); }
 .finance-card > .finance-grid > div:first-child b { color: var(--deep); }
 .finance-grid b, .finance-row b { font-variant-numeric: tabular-nums; }
 .budget-totals small { display: flex; align-items: center; gap: 8px; }
 .budget-totals svg { width: 20px; height: 20px; padding: 0; background: none; }
-.budget-totals > div:last-child svg { color: #b45309; }
+.budget-totals > div:last-child svg { color: var(--warning); }
 .finance-search { position: relative; max-width: 100%; }
 .finance-search svg { position: absolute; top: 50%; left: 14px; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
 .finance-search input { padding-left: 42px; width: 100%; }
@@ -67,8 +67,8 @@ button.reverse-link { border: 0; background: transparent; padding: 0; min-height
 
 .cash-entry {
   container-type: inline-size;
-  background: linear-gradient(115deg, #f3fbfb, white 70%);
-  border-color: #c9e4e6;
+  background: linear-gradient(115deg, var(--hover), var(--surface) 70%);
+  border-color: var(--edge);
 }
 .cash-entry-heading { display: flex; align-items: center; gap: 12px; }
 .cash-entry-heading > svg {
@@ -77,7 +77,7 @@ button.reverse-link { border: 0; background: transparent; padding: 0; min-height
   height: 44px;
   padding: 10px;
   border-radius: 13px;
-  color: white;
+  color: var(--on-accent);
   background: var(--accent);
 }
 .cash-entry-heading h2 { margin: 0 0 3px; font-size: 19px; }

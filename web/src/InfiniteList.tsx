@@ -5,7 +5,7 @@ import { api, message } from './api'
 type Batch = { offset: number; limit: number }
 export type ListPage<T> = { items: T[]; total: number }
 type Result = ListPage<unknown>
-type Source<P> = (batch: Batch) => Promise<P>
+type Source<P> = (batch: Batch, signal: AbortSignal) => Promise<P>
 type State<P> = {
   key: string | null
   revision: number
@@ -32,13 +32,14 @@ export function useInfiniteList<P extends Result>(
   const depth = data?.items.length ?? 0
   useEffect(() => {
     if (!key || !loading) return
+    const controller = new AbortController()
     let active = true
     async function read() {
       let cursor = offset
       const items = offset ? [...(data?.items ?? [])] : []
       const seen = new Set(items.map(identity))
       do {
-        const part = await fetchBatch({ offset: cursor, limit })
+        const part = await fetchBatch({ offset: cursor, limit }, controller.signal)
         if (!active) return
         for (const row of part.items) {
           const id = identity(row)
@@ -56,7 +57,7 @@ export function useInfiniteList<P extends Result>(
     read().catch(e => {
       if (active) set(previous => ({ ...previous, loading: false, error: message(e) }))
     })
-    return () => { active = false }
+    return () => { active = false; controller.abort() }
   }, [key, revision, loading, offset, limit, data, depth])
   const next = useCallback(() => {
     set(previous => previous.loading || previous.end ? previous :

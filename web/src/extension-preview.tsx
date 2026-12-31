@@ -1,5 +1,17 @@
+import { useTheme } from './theme'
+import { CommandButton, CommandCenter } from './CommandCenter'
+import { Commands, coreSections, matchCommands } from './commands'
+import './dashboard.css'
+import './widgets.css'
+import { ExtensionWidget } from './WidgetBoard'
+import { catalog } from './widgets'
+import { useContextMenu } from './useContextMenu'
+import type { MenuTarget, MenuTargets } from './contextMenus'
+import { ru } from './ru'
+import { tr } from './terms'
+import { elements } from './elements'
 import { createRoot } from 'react-dom/client'
-import { useState } from 'react'
+import { useContext, useState } from 'react'
 import { Page, Slots } from './Parts'
 import { useData } from './api'
 import { Workspace } from './model'
@@ -93,6 +105,29 @@ function Console({ manifest, sha }: { manifest: Manifest; sha?: string }) {
   </section>
 }
 
+function CommandPreview({ ids }: { ids: string[] }) {
+  const { items } = useContext(Commands)
+  const [query, setQuery] = useState('')
+  const available = matchCommands(items.filter(c => ids.includes(c.id)),query)
+  return <section className="card padded dashboard">
+    <h2>Быстрые команды</h2>
+    <input type="search" aria-label="Поиск команды" placeholder="Название или синоним"
+      value={query} onChange={event => setQuery(event.target.value)} />
+    <div className="home-results">
+      {available.map(item => <CommandButton key={item.id} item={item} />)}
+      {!available.length && <p>Нет доступных команд по запросу</p>}
+    </div>
+  </section>
+}
+
+function MenuPreview({ target, data }: { target: MenuTarget; data: MenuTargets[MenuTarget] }) {
+  const menu = useContextMenu(target, true)
+  const actions = menu(data, target)
+  return <section className="card padded" onContextMenu={actions.context}>
+    {actions.button ? <>Контекстное меню · {target} {actions.button}</> : 'Нет доступных пунктов для этих данных'}
+  </section>
+}
+
 export function Preview() {
   const [revision, update] = useState(0)
   const reload = () => update(n => n + 1)
@@ -100,18 +135,28 @@ export function Preview() {
   const manifest = useData<Manifest>('/dev/manifest', revision)
   const stages = useData<Record<string, {label: string}>>('/dev/stages', revision)
   const [selected, select] = useState('')
+  const [term, filter] = useState('')
+  const matches = elements.list().filter(item =>
+    [item.id, item.kind, item.label].join(' ').toLowerCase().includes(term.trim().toLowerCase()))
+  const [query, search] = useState('')
+  const [showTerms, toggleTerms] = useState(false)
   const [raw, edit] = useState(JSON.stringify(sample, null, 2))
+  const { items: tiles, sources } = catalog(list, () => true)
+  const commandIds = list.flatMap(p => p.commands?.map(c => c.options.id) ?? [])
   const points = [...new Set(list.flatMap(p => [
+    ...(p.menus ?? []).map(m => 'menu:' + m.target),
     ...Object.keys(p.views), ...(p.layers ?? []).map(l => l.route),
   ]))]
   const route = selected || points[0] || ''
+  useTheme(list,route || 'overview')
   let data, issue
   try {
     data = JSON.parse(raw)
+    if (route.startsWith('menu:') && (!data || typeof data !== 'object' || Array.isArray(data))) throw Error()
     if (data?.id === 'demo') data.stages = stages.data ?? {}
     if (route.startsWith('column.schedule.')) data = { sale: data, row: { amount: 1250000, covered: 500000, ...data.row } }
-    if (route.startsWith('column.payments.') || route === 'payment.history' || route === 'payment.actions')
-      data = { sale: data, payment: { amount: 500000, method: 'till:terminal', extra: { 'wp:till:receipt': '123' }, ...data.payment } }
+    if (route.startsWith('column.payments.') || route === 'payment.history' || route === 'payment.actions' || route === 'menu:payment')
+      data = { sale: data, payment: { id: 'demo-payment', amount: 500000, method: 'till:terminal', extra: { 'wp:till:receipt': '123' }, ...data.payment } }
   } catch { issue = 'Проверьте JSON' }
   return (
     <Workspace.Provider value={{
@@ -121,7 +166,46 @@ export function Preview() {
       <main style={{ maxWidth: 1050, margin: '32px auto', padding: 20 }}>
         <h1>Стенд расширений</h1>
         <p>Локальные данные · {manifest.data?.id}</p>
+        {sources.size > 0 && <section className="widget-board">
+          <h2>Виджеты главной страницы</h2>
+          <div className="widget-grid">{tiles.map(tile => {
+            const source = sources.get(tile.id)
+            return source && <div key={tile.id} className={'widget-cell size-' + tile.size}>
+              <ExtensionWidget source={source} />
+            </div>
+          })}</div>
+        </section>}
+        {!!commandIds.length && <CommandCenter sections={coreSections(() => true)}>
+          <CommandPreview ids={commandIds} />
+        </CommandCenter>}
         {Object.values(stages.data ?? {}).map(stage => <p key={stage.label}>{stage.label}</p>)}
+        <details style={{ marginBlock: 20 }}>
+          <summary>Реестр интерфейса · {elements.list().length}</summary>
+          <input type="search" aria-label="Поиск по реестру" placeholder="ID, тип или название"
+            value={term} onChange={event => filter(event.target.value)} />
+          <div style={{ maxHeight: '40vh', overflow: 'auto' }}>
+            {matches.map(item => <p key={item.id}>
+              <code>{item.id}</code> · {item.kind} · {item.label}
+            </p>)}
+            {!matches.length && <p>Совпадений нет</p>}
+          </div>
+        </details>
+        <details style={{ marginBlock: 20 }} onToggle={e => toggleTerms(e.currentTarget.open)}>
+          <summary>Словарь ядра · {Object.keys(ru).length}</summary>
+          {showTerms && <>
+            <input type="search" aria-label="Поиск по словарю" placeholder="Ключ или текст"
+              value={query} onChange={event => search(event.target.value)} />
+            <div style={{ maxHeight: '40vh', overflow: 'auto', overflowWrap: 'anywhere' }}>
+              {Object.entries(ru).map(([key, value]) => {
+                const original = typeof value === 'string' ? value : JSON.stringify(value)
+                const current = tr(key)
+                if (![key, original, current].join(' ').toLowerCase().includes(query.trim().toLowerCase())) return null
+                return <p key={key}><code>{key}</code> · {original}
+                  {original !== current && <strong> → {current}</strong>}</p>
+              })}
+            </div>
+          </>}
+        </details>
         <div className="actions">
           {points.map(point => <button key={point} className={point === route ? 'primary' : ''}
             onClick={() => select(point)}>{point}</button>)}
@@ -132,7 +216,9 @@ export function Preview() {
             value={raw} onChange={event => edit(event.target.value)} />
         </details>
         {(error || issue || list[0]?.error) && <p role="alert">{error || issue || list[0]?.error}</p>}
-        {!issue && route && <Page key={route + revision} route={route} data={data}>
+        {!issue && route.startsWith('menu:') && <MenuPreview key={route + revision}
+          target={route.slice(5) as MenuTarget} data={data} />}
+        {!issue && route && !route.startsWith('menu:') && <Page key={route + revision} route={route} data={data}>
           {(route === 'overview' || route === 'page') && <Slots slot={route} list={list} data={data} />}
         </Page>}
         {manifest.error && <p role="alert">{manifest.error}</p>}

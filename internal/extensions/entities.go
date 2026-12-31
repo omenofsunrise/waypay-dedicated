@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"waypay_dedicated/internal/httpapi"
 	"waypay_dedicated/internal/rbac"
@@ -164,7 +165,12 @@ func (s *entityStore) serve(w http.ResponseWriter, r *http.Request, name string,
 		}
 	}
 	if r.Method == "GET" {
-		page, err := s.list(r, tx, name)
+		search := strings.TrimSpace(r.URL.Query().Get("search"))
+		if !utf8.ValidString(search) || utf8.RuneCountInString(search) > 256 || strings.ContainsRune(search, 0) {
+			httpapi.WriteError(w, 400, "Проверьте параметры записи")
+			return
+		}
+		page, err := s.list(r, tx, name, search)
 		if err != nil {
 			fail()
 			return
@@ -244,14 +250,27 @@ func (s *entityStore) serve(w http.ResponseWriter, r *http.Request, name string,
 	}
 	httpapi.WriteJSON(w, status, rec)
 }
-func (s *entityStore) list(r *http.Request, tx *sql.Tx, name string) (recordPage, error) {
+func (v record) matches(term string) bool {
+	if term == "" || strings.Contains(strings.ToLower(v.ID), term) || strings.Contains(strings.ToLower(v.State), term) {
+		return true
+	}
+	for _, value := range v.Values {
+		if strings.Contains(strings.ToLower(value), term) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *entityStore) list(r *http.Request, tx *sql.Tx, name, search string) (recordPage, error) {
 	p := httpapi.ParsePage(r, 30, 100)
 	q := r.URL.Query()
 	state, id := q.Get("state"), q.Get("id")
 	out := recordPage{Items: []record{}, Counts: map[string]int{}}
 	if tx == nil {
+		term := strings.ToLower(search)
 		for _, v := range s.preview[name] {
-			if id != "" && id != v.ID {
+			if (id != "" && id != v.ID) || !v.matches(term) {
 				continue
 			}
 			out.Counts[v.State]++
@@ -259,7 +278,12 @@ func (s *entityStore) list(r *http.Request, tx *sql.Tx, name string) (recordPage
 				out.Items = append(out.Items, v)
 			}
 		}
-		slices.SortFunc(out.Items, func(a, b record) int { return b.Updated.Compare(a.Updated) })
+		slices.SortFunc(out.Items, func(a, b record) int {
+			if d := b.Updated.Compare(a.Updated); d != 0 {
+				return d
+			}
+			return strings.Compare(a.ID, b.ID)
+		})
 		out.Total = len(out.Items)
 		start := min(p.Offset, out.Total)
 		out.Items = out.Items[start:min(start+p.Limit, out.Total)]
@@ -268,10 +292,12 @@ func (s *entityStore) list(r *http.Request, tx *sql.Tx, name string) (recordPage
 	var raw []byte
 	err := tx.QueryRowContext(r.Context(), `WITH matches AS (
  SELECT state,id,updated,body FROM workspace_records WHERE module=$1 AND entity=$2 AND ($3='' OR id=$3)
+ AND ($7::text='' OR strpos(lower(id),lower($7))>0 OR strpos(lower(state),lower($7))>0
+      OR EXISTS(SELECT FROM jsonb_each_text(body->'values') AS field WHERE strpos(lower(field.value),lower($7))>0))
  ), filtered AS (SELECT * FROM matches WHERE $4='' OR state=$4)
  SELECT json_build_object('total',(SELECT count(*) FROM filtered),
  'counts',coalesce((SELECT json_object_agg(state,n) FROM (SELECT state,count(*) n FROM matches GROUP BY state)c),'{}'),
- 'items',coalesce((SELECT json_agg(body ORDER BY updated DESC,id) FROM (SELECT * FROM filtered ORDER BY updated DESC,id LIMIT $5 OFFSET $6)t),'[]'))`, s.module, name, id, state, p.Limit, p.Offset).Scan(&raw)
+ 'items',coalesce((SELECT json_agg(body ORDER BY updated DESC,id) FROM (SELECT * FROM filtered ORDER BY updated DESC,id LIMIT $5 OFFSET $6)t),'[]'))`, s.module, name, id, state, p.Limit, p.Offset, search).Scan(&raw)
 	if err != nil {
 		return out, err
 	}

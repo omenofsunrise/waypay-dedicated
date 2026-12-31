@@ -1,3 +1,8 @@
+import { testCommands } from './commands.mjs'
+import { testSearch } from './searchProviders.mjs'
+import { testContextMenus } from './contextMenus.mjs'
+import { testActions } from './actions.mjs'
+import { testElements } from './elements.mjs'
 import { activate as activateFinance } from '../../examples/finance/ui/index.js'
 import { activate as warehouse } from '../../examples/warehouse/ui/index.js'
 import assert from 'node:assert/strict'
@@ -19,6 +24,13 @@ const server = await createServer({
 try {
   const { Page, Slots } = await server.ssrLoadModule('/src/Parts.tsx')
   const { Workspace } = await server.ssrLoadModule('/src/model.ts')
+  await testElements(server, Workspace)
+  await testContextMenus(server, Workspace)
+  await testSearch(server)
+  await (await import('./theme.mjs')).testTheme(server)
+  await (await import('./notifications.mjs')).testNotifications(server)
+  await testCommands(server)
+  await (await import('./widgets.mjs')).testWidgets(server)
   const { extraFields } = await server.ssrLoadModule('/src/extra-fields.ts')
   const { entityClient } = await server.ssrLoadModule('/src/entities.ts')
   const controller = new AbortController()
@@ -26,7 +38,16 @@ try {
   assert.throws(() => entity('../other'))
   const views = {}
   const { useInfiniteList } = await server.ssrLoadModule('/src/InfiniteList.tsx')
-  warehouse({ React, entity, useInfiniteList, register: (slot, view) => { views[slot] = view } })
+  const { searchRegistry } = await server.ssrLoadModule('/src/searchProviders.ts')
+  const search = searchRegistry('warehouse', 'sales.read', controller.signal)
+  const { commandRegistry } = await server.ssrLoadModule('/src/commands.ts')
+  const commands = commandRegistry('warehouse', 'sales.read', controller.signal)
+  const { widgetRegistry } = await server.ssrLoadModule('/src/widgets.ts')
+  const widgets = widgetRegistry('warehouse', 'sales.read', controller.signal)
+  warehouse({ React, widget: widgets.widget, entity, useInfiniteList, command: commands.command, searchProvider: search.searchProvider, register: (slot, view) => { views[slot] = view } })
+  assert.equal(widgets.widgets[0].id, 'warehouse:pending')
+  assert.equal(commands.commands[0].options.id, 'warehouse:new_product')
+  assert.equal(search.providers[0].id, 'products')
   const warehousePage = can => renderToStaticMarkup(h(Workspace.Provider, { value: { can } },
     h(Slots, { list: [{ plugin: { sha256: 'warehouse' }, views }], slot: 'page' })))
   assert.match(warehousePage(() => true), /Добавить товар в каталог/)
@@ -48,6 +69,7 @@ try {
     items: ['overview', 'sales', 'settings', 'module/demo'].map(id => ({ id, title: id, icon: 'svg' })),
     current: 'sales', hash: 'sales/123',
   })))
+  await testActions(server, Workspace, menu)
   const standard = menu([])
   assert.match(standard, /href="#sales" aria-current="page"/)
   assert.match(standard, /<header.*href="#settings".*<\/header>/)

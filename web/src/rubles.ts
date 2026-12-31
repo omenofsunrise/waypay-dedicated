@@ -1,3 +1,4 @@
+import { tr } from './terms'
 export function formatRubles(value: string) {
   const compact = value.replace(/\s/g, '')
   const parts = /^(\d+)([.,]\d*)?$/.exec(compact)
@@ -35,6 +36,6 @@ export function editRubles(input: HTMLInputElement, previous: string) {
 export function rubles(value: string) {
   const [whole, fraction = ''] = value.replace(/\s/g, '').split(/[.,]/)
   if (!whole || !/^\d+([,.]\d{1,2})?$/.test(value.replace(/\s/g, '')))
-    throw Error('Введите сумму в рублях, например 1250,50')
+    throw Error(tr('money.invalid'))
   return Number(whole) * 100 + Number(fraction.padEnd(2, '0'))
 }

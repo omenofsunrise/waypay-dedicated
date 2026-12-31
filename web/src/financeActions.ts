@@ -1,10 +1,11 @@
-export const cashActions = [
-  ['investment', 'Добавить инвестицию', 'внести вклад пополнить кассу вложить деньги инвестиция'],
-  ['profit_payout', 'Выплатить доход инвестору', 'выплата инвестору с дохода вывести прибыль'],
-  ['capital_return', 'Вернуть инвестицию инвестору', 'выплата инвестору с инвестиции вывести возврат капитала'],
-  ['capital_to_budget', 'Перевести инвестицию в бюджет', 'вывести в бюджет из инвестиции вывод капитала пополнить'],
-  ['profit_to_budget', 'Перевести доход в бюджет', 'вывести в бюджет из дохода вывод прибыли пополнить'],
-  ['budget_withdrawal', 'Вывести из бюджета', 'вывод из бюджета списать расход компании снять деньги'],
+import { tr } from './terms'
+export const cashActions = () => [
+  ['investment', tr('command.investment'), tr('command.investment_alias')],
+  ['profit_payout', tr('command.payout'), tr('command.payout_alias')],
+  ['capital_return', tr('command.return'), tr('command.return_alias')],
+  ['capital_to_budget', tr('command.capital_to_budget'), tr('command.capital_to_budget_alias')],
+  ['profit_to_budget', tr('command.profit_to_budget'), tr('command.profit_to_budget_alias')],
+  ['budget_withdrawal', tr('command.withdrawal'), tr('command.withdrawal_alias')],
 ] as const
 
-export type CashAction = typeof cashActions[number][0]
+export type CashAction = ReturnType<typeof cashActions>[number][0]

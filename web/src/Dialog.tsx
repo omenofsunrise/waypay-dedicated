@@ -1,10 +1,12 @@
+import { tr } from './terms'
+import { Ui } from './Parts'
 import { X } from 'lucide-react'
 import { useWorkspace, type Action, type List } from './model'
 import { api, message, field, useData } from './api'
 const titles = {
-  staff: 'Доступ сотрудника',
-  plugin: 'Расширение',
-  role: 'Новая роль',
+  get staff() { return tr('dialog.staff') },
+  get plugin() { return tr('dialog.plugin') },
+  get role() { return tr('dialog.role') },
 }
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 function Input({
@@ -23,12 +25,14 @@ function Input({
   return (
     <label>
       {title}
-      <input
-        type={type}
-        name={name}
-        defaultValue={value}
-        required={!optional}
-      />
+      <Ui id="dialog.input">
+        <input
+          type={type}
+          name={name}
+          defaultValue={value}
+          required={!optional}
+        />
+      </Ui>
     </label>
   )
 }
@@ -37,14 +41,14 @@ function RoleForm() {
     useData<List<{ key: string; description: string }>>('/rules')
   return (
     <>
-      <Input name="name" title="Название роли" />
+      <Input name="name" title={tr('dialog.role_name')} />
       {permissions.data?.items
         .filter(
           (x) => !['extensions.manage', 'employees.manage'].includes(x.key),
         )
         .map((x) => (
           <label key={x.key} className="check">
-            <input type="checkbox" name="permissions" value={x.key} />
+            <Ui id="role.permissions"><input type="checkbox" name="permissions" value={x.key} /></Ui>
             {x.description}
           </label>
         ))}
@@ -69,7 +73,7 @@ export function Dialog({
     return () => el.close()
   }, [])
   const p = a.plugin?.plugin
-  const accessAction = a.employee?.active ? 'Заблокировать' : 'Восстановить'
+  const accessAction = a.employee?.active ? tr('dialog.block') : tr('dialog.restore')
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     if (busy) return
@@ -91,7 +95,7 @@ export function Dialog({
             url = '/employees/' + a.employee.membership_id + '/status'
             method = 'PATCH'
             body = { active: !a.employee.active }
-          } else throw Error('Выберите сотрудника')
+          } else throw Error(tr('dialog.employee_error'))
           break
         case 'plugin':
           url = '/workspace/plugins/' + p!.id
@@ -129,20 +133,22 @@ export function Dialog({
       <form onSubmit={submit}>
         <div className="line">
           <h2 id="dialog-title">
-            {a.employee ? 'Изменить доступ' : titles[a.kind]}
+            {a.employee ? tr('dialog.access') : titles[a.kind]}
           </h2>
-          <button
-            type="button"
-            onClick={close}
-            disabled={busy}
-            aria-label="Закрыть"
-          >
-            <X />
-          </button>
+          <Ui id="dialog.close">
+            <button
+              type="button"
+              onClick={close}
+              disabled={busy}
+              aria-label={tr('dialog.close')}
+            >
+              <X />
+            </button>
+          </Ui>
         </div>
         {a.employee ? (
           <p>
-            {accessAction} доступ сотрудника {a.employee.full_name}?
+            {accessAction} {tr('dialog.question')} {a.employee.full_name}?
           </p>
         ) : (
           a.kind === 'role' && <RoleForm />
@@ -151,12 +157,14 @@ export function Dialog({
           <>
             <strong>{p.ui.title}</strong>
             <label className="check">
-              <input
-                type="checkbox"
-                name="enabled"
-                defaultChecked={p.enabled}
-              />
-              Включить расширение
+              <Ui id="plugin.enabled">
+                <input
+                  type="checkbox"
+                  name="enabled"
+                  defaultChecked={p.enabled}
+                />
+              </Ui>
+              {tr('dialog.enabled')}
             </label>
             {Object.entries(p.ui.settings || {}).map(([k, v]) => (
               <Input
@@ -167,20 +175,24 @@ export function Dialog({
                 value={p.settings[k]}
               />
             ))}
-            <small>Настройки действуют для всех сотрудников.</small>
+            <small>{tr('dialog.help')}</small>
           </>
         )}
         {error && <p role="alert">{error}</p>}
         <div className="actions">
-          <button type="button" onClick={close} disabled={busy}>
-            Отмена
-          </button>
-          <button
-            className={a.employee?.active ? 'danger' : 'primary'}
-            disabled={busy}
-          >
-            {busy ? 'Сохранение…' : a.employee ? accessAction : 'Сохранить'}
-          </button>
+          <Ui id="dialog.cancel">
+            <button type="button" onClick={close} disabled={busy}>
+              {tr('dialog.cancel')}
+            </button>
+          </Ui>
+          <Ui id="dialog.confirm">
+            <button
+              className={a.employee?.active ? 'danger' : 'primary'}
+              disabled={busy}
+            >
+              {busy ? tr('dialog.saving') : a.employee ? accessAction : tr('dialog.save')}
+            </button>
+          </Ui>
         </div>
       </form>
     </dialog>

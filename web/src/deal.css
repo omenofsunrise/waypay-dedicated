@@ -1,6 +1,6 @@
 .deal .late {
-  color: #a63b1b;
-  background: #fff0e8;
+  color: var(--warning);
+  background: var(--warning-soft);
 }
 .deal .late small { color: inherit; }
 .deal .deal-summary {
@@ -40,7 +40,7 @@
 }
 .deal-tabs button[aria-pressed=true] {
   background: var(--deep);
-  color: white;
+  color: var(--on-accent);
 }
 .deal-people {
   display: grid;
@@ -142,10 +142,10 @@
 .method-trigger svg:last-child, .method-options svg + svg { margin-left: auto; }
 .method-trigger[aria-expanded=true] svg:last-child { transform: rotate(180deg); }
 .payment-choice .method-trigger[aria-expanded=true] {
-  outline: 3px solid #007d8824;
+  outline: 3px solid color-mix(in srgb, var(--accent) 15%, transparent);
   outline-offset: 0;
   border-color: var(--accent);
-  background: white;
+  background: var(--surface);
 }
 .method-options {
   max-height: min(45vh, 280px);
@@ -154,7 +154,7 @@
   top: calc(100% + 7px);
   inset-inline: 0;
   z-index: 8;
-  background: white;
+  background: var(--surface);
   padding: 5px;
   border-radius: 14px;
   border: 1px solid var(--line);
@@ -248,8 +248,8 @@ dialog.termination {
   height: 46px;
   padding: 11px;
   border-radius: 14px;
-  background: #fef2f2;
-  color: #b91c1c;
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 .termination-heading h2 {
   margin: 0 0 3px;
@@ -265,7 +265,7 @@ dialog.termination {
   font-size: 15px;
 }
 #termination-effects p { margin: 0 0 8px; }
-#termination-effects > strong { color: #b91c1c; }
+#termination-effects > strong { color: var(--danger); }
 .termination-buttons { justify-content: flex-end; }
 @media (max-width: 430px) {
   .termination-buttons { flex-direction: column; align-items: stretch; }

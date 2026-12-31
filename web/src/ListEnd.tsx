@@ -1,3 +1,5 @@
+import { tr } from './terms'
+import { Ui } from './Parts'
 import { useEffect, useRef } from 'react'
 
 export function ListEnd({ loading, error, next }: {
@@ -14,8 +16,8 @@ export function ListEnd({ loading, error, next }: {
   }, [loading, error, next])
   return <div ref={marker} className="list-end" aria-live="polite">
     {error && <span role="alert">{error}</span>}
-    {loading ? <span>Загрузка…</span> :
-      <button type="button" onClick={next}>{error ? 'Повторить' : 'Загрузить ещё'}</button>}
+    {loading ? <span>{tr('list.loading')}</span> :
+      <Ui id="list.more"><button type="button" onClick={next}>{error ? tr('list.retry') : tr('list.more')}</button></Ui>}
   </div>
 }
 

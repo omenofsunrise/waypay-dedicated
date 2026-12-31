@@ -1,3 +1,4 @@
+import { tr } from './terms'
 import { api } from './api'
 
 type Values = Record<string, string>
@@ -9,7 +10,7 @@ export type EntityRecord<T extends Values = Values> = {
   values: T
   state: string
 }
-type Query = { id?: string; state?: string; limit?: number; offset?: number }
+type Query = { search?: string; id?: string; state?: string; limit?: number; offset?: number }
 type Results<T extends Values> = {
   items: EntityRecord<T>[]
   total: number
@@ -18,15 +19,16 @@ type Results<T extends Values> = {
 
 export function entityClient(module: string, signal: AbortSignal) {
   return function entity<T extends Values = Values>(name: string) {
-    if (!/^[a-z][a-z0-9_-]{0,47}$/.test(name)) throw Error('Некорректное имя сущности')
+    if (!/^[a-z][a-z0-9_-]{0,47}$/.test(name)) throw Error(tr('extension.entity'))
     const path = '/workspace/entities/' + module + '/' + name
     return {
-      async list(query: Query = {}) {
+      async list(query: Query = {}, request?: AbortSignal) {
         signal.throwIfAborted()
         const params = new URLSearchParams()
         for (const [key, value] of Object.entries(query))
           if (value !== undefined) params.set(key, String(value))
-        return api<Results<T>>(path + '?' + params)
+        return api<Results<T>>(path + '?' + params, undefined, 'GET', undefined,
+          request ? AbortSignal.any([signal, request]) : signal)
       },
       async create(values: T, state = '') {
         signal.throwIfAborted()

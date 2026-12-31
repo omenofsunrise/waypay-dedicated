@@ -1,3 +1,5 @@
+import { tr } from './terms'
+import { Ui } from './Parts'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronRight, X, Phone, Mail, Cake, IdCard, MapPin } from 'lucide-react'
@@ -14,7 +16,7 @@ export function PersonSummary({ person: p }: { person: PreviewPerson }) {
   const contact = phone ? formatPhone(phone) || phone : p.contacts[0]?.value
   return <span className="person-summary">
     <strong>{p.full_name}</strong>
-    {p.client === 'blacklisted' && <span className="status blacklisted">В чёрном списке</span>}
+    {p.client === 'blacklisted' && <span className="status blacklisted">{tr('client.blacklisted')}</span>}
     {(contact || p.birth_date) && <small>{[contact, p.birth_date && date(p.birth_date)].filter(Boolean).join(' · ')}</small>}
   </span>
 }
@@ -35,19 +37,21 @@ export function ClientInfo({ person, onPick, customer = true, compact }: {
   const docs = useData<List<Doc>>(open && can('documents.read') ? path + '/documents' : null, revision)
   const p = fresh.data ?? person
   return <>
-    <button type="button" className={compact ? "person-card" : "person-info"} aria-haspopup="dialog"
-      aria-label={'Подробнее о ' + person.full_name}
-      onClick={() => show(true)}>
-      {compact ? <><PersonSummary person={person} /><ChevronRight /></> : 'Подробнее'}
-    </button>
-    {open && createPortal(<dialog className="person-preview" ref={ref} aria-label={'Карточка · ' + person.full_name}
+    <Ui id="person.preview" data={person}>
+      <button type="button" className={compact ? "person-card" : "person-info"} aria-haspopup="dialog"
+        aria-label={(tr('preview.details_for') + " ") + person.full_name}
+        onClick={() => show(true)}>
+        {compact ? <><PersonSummary person={person} /><ChevronRight /></> : tr('preview.details')}
+      </button>
+    </Ui>
+    {open && createPortal(<dialog className="person-preview" ref={ref} aria-label={(tr('preview.title') + " ") + person.full_name}
       onClose={() => show(false)} onClick={e => { if (e.target === e.currentTarget) ref.current?.close() }}>
         <header>
           <div className="preview-heading">
             <h2>{p.full_name}</h2>
-            {p.client === 'blacklisted' && <span className="status blacklisted">В чёрном списке</span>}
+            {p.client === 'blacklisted' && <span className="status blacklisted">{tr('client.blacklisted')}</span>}
           </div>
-          <button type="button" aria-label="Закрыть" onClick={() => ref.current?.close()}><X /></button>
+          <Ui id="person.close"><button type="button" aria-label={tr('preview.close')} onClick={() => ref.current?.close()}><X /></button></Ui>
         </header>
         <div className="person-details">
           <div className="preview-facts">
@@ -57,8 +61,8 @@ export function ClientInfo({ person, onPick, customer = true, compact }: {
               {c.kind === 'phone' ? formatPhone(c.value) || c.value : c.value}
             </a>)}
             {p.birth_date && <span><Cake />{date(p.birth_date)}</span>}
-            {p.actual_address && <span><MapPin />Проживание · {p.actual_address}</span>}
-            {p.registration_address && <span><MapPin />Регистрация · {p.registration_address}</span>}
+            {p.actual_address && <span><MapPin />{tr('preview.address')} {p.actual_address}</span>}
+            {p.registration_address && <span><MapPin />{tr('preview.registration')} {p.registration_address}</span>}
             {docs.data?.items.filter(d => !d.archived).map(d =>
               <span key={d.id}><IdCard />{d.kind} {d.series} {d.number}</span>)}
             {(fresh.error || docs.error) && <p role="alert">{fresh.error || docs.error}</p>}
@@ -69,11 +73,11 @@ export function ClientInfo({ person, onPick, customer = true, compact }: {
           </>}
         </div>
         <footer className="actions">
-          <button type="button" onClick={() => ref.current?.close()}>{onPick ? 'К поиску' : 'К рассрочке'}</button>
-          {onPick && <button type="button" className="primary" onClick={() => {
+          <Ui id="person.back"><button type="button" onClick={() => ref.current?.close()}>{onPick ? tr('preview.back') : tr('preview.draft')}</button></Ui>
+          {onPick && <Ui id="person.select"><button type="button" className="primary" onClick={() => {
             ref.current?.close()
             onPick()
-          }}>{customer ? 'Выбрать клиента' : 'Добавить поручителя'}</button>}
+          }}>{customer ? tr('preview.pick') : tr('preview.guarantor')}</button></Ui>}
         </footer>
     </dialog>, document.body)}
   </>

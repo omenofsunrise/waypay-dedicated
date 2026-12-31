@@ -5,7 +5,58 @@ export function activate(ctx) {
   const labels = { new: 'К выдаче', issued: 'Выдано', cancelled: 'Отменено' }
   const layout = { display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'end' }
 
-  ctx.register('page', function Warehouse({ can }) {
+  ctx.widget({
+    id: 'pending', title: 'Заявки на выдачу', size: 'half',
+    load: ({ signal }) => requests.list({ state: 'new', limit: 1 }, signal),
+    render: ({ data }) => h('a', { href: '#module/' + ctx.id }, 'К выдаче · ' + data.total),
+  })
+
+  ctx.command({
+    id: 'new_product', label: 'Новый товар', aliases: ['пополнить каталог', 'добавить продукцию'],
+    icon: 'add', home: true, shortcut: 'Ctrl+Shift+Y', permission: 'sales.create',
+    dialog: function NewProduct({ close, reload, signal }) {
+      const [busy, lock] = useState(false)
+      const [error, fail] = useState('')
+      async function submit(event) {
+        event.preventDefault()
+        if (busy) return
+        lock(true)
+        try {
+          const title = new FormData(event.currentTarget).get('title').trim()
+          await products.create({ title })
+          if (!signal.aborted) { close(); reload() }
+        } catch (e) { fail(e.message); lock(false) }
+      }
+      return h('form', { onSubmit: submit },
+        h('label', null, 'Название товара', h('input', { name: 'title', maxLength: 120, required: true })),
+        error && h('p', { role: 'alert' }, error),
+        h('button', { disabled: busy, className: 'primary' }, 'Добавить товар'))
+    },
+  })
+
+  ctx.searchProvider({
+    id: 'products', label: 'Товары склада', permission: 'sales.read', priority: 10,
+    search: ({ query, limit, offset, signal }) =>
+      products.list({ search: query, limit, offset }, signal),
+    render: ({ item }) => h('span', null, item.values.title, h('small', null, 'Склад · Товар')),
+  })
+
+  function Product({ id }) {
+    const { data, more, error } = ctx.useInfiniteList('product:' + id, 0,
+      (_, signal) => products.list({ id, limit: 1 }, signal))
+    const item = data?.items[0]
+    return h('section', { className: 'card padded' },
+      h('small', null, 'Товар на складе'),
+      data && h('h3', null, item ? item.values.title : 'Товар не найден'),
+      item && h('p', null, 'Код товара · ' + item.id),
+      more, !error && h('a', { href: '#module/' + ctx.id }, 'Ко всем заявкам'))
+  }
+
+  ctx.register('page', function Warehouse({ can, data }) {
+    return data?.recordId ? h(Product, { id: data.recordId }) : h(Requests, { can })
+  })
+
+  function Requests({ can }) {
     const [catalog, setCatalog] = useState([])
     const [filter, select] = useState('')
     const [revision, refresh] = useState(0)
@@ -84,5 +135,5 @@ export function activate(ctx) {
             button('Выдать', () => save(() => requests.update(row, row.values, 'issued')), false, true),
             button('Отменить', () => save(() => requests.update(row, row.values, 'cancelled')))))),
       more)
-  })
+  }
 }

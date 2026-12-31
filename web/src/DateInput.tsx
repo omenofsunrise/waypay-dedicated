@@ -1,11 +1,13 @@
+import { tr } from './terms'
+import { Ui } from './Parts'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react'
 import { displayDate, isoDate, maskDate, validateDate } from './date-input'
 import './calendar.css'
 
-const months = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь',
-  'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь']
+const months = () => [tr('calendar.january'), tr('calendar.february'), tr('calendar.march'), tr('calendar.april'), tr('calendar.may'), tr('calendar.june'),
+  tr('calendar.july'), tr('calendar.august'), tr('calendar.september'), tr('calendar.october'), tr('calendar.november'), tr('calendar.december')]
 const pad = (n: number) => String(n).padStart(2, '0')
 const localDay = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Moscow' })
 
@@ -96,7 +98,7 @@ export function DateInput({
   return (
     <span className="date-field">
       <input ref={input} name={name} data-calendar="" inputMode="numeric"
-        placeholder="ДД.ММ.ГГГГ" autoComplete="off" required={required}
+        placeholder={tr('calendar.placeholder')} autoComplete="off" required={required}
         min={min} max={max} defaultValue={displayDate(defaultValue)}
         onKeyDown={e => {
           const field = e.currentTarget
@@ -118,12 +120,14 @@ export function DateInput({
           onDate?.(iso)
         }}
       />
-      <button type="button" aria-label="Открыть календарь" aria-haspopup="dialog"
-        aria-expanded={!!view} aria-controls={view ? id : undefined} onClick={open}>
-        <CalendarDays size={19} />
-      </button>
+      <Ui id="calendar.open" data={name}>
+        <button type="button" aria-label={tr('calendar.open')} aria-haspopup="dialog"
+          aria-expanded={!!view} aria-controls={view ? id : undefined} onClick={open}>
+          <CalendarDays size={19} />
+        </button>
+      </Ui>
       {view && createPortal(
-        <dialog className="date-popup" ref={popup} id={id} aria-label="Выбор даты"
+        <dialog className="date-popup" ref={popup} id={id} aria-label={tr('calendar.title')}
           // Portal events bubble through React to the draft form. A render between
           // input and change resets the controlled month and year selects.
           onInput={e => e.stopPropagation()}
@@ -133,40 +137,48 @@ export function DateInput({
           }}>
           <div className="calendar-body">
             <div className="calendar-head">
-              <button type="button" aria-label="Предыдущий месяц" disabled={month <= first}
-                onClick={() => move(-1)}><ChevronLeft /></button>
-              <select aria-label="Месяц" value={month.slice(5)}
-                onChange={e => setView(month.slice(0, 5) + e.target.value)}>
-                {months.map((label, i) => {
-                  const value = pad(i + 1)
-                  const target = month.slice(0, 5) + value
-                  return <option key={value} value={value} disabled={target < first || target > last}>{label}</option>
-                })}
-              </select>
-              <select aria-label="Год" value={year} onChange={e => {
-                const target = e.target.value.padStart(4, '0') + month.slice(4)
-                setView(target < first ? first : target > last ? last : target)
-              }}>
-                {Array.from({ length: endYear - startYear + 1 }, (_, i) =>
-                  <option key={i}>{endYear - i}</option>)}
-              </select>
-              <button type="button" aria-label="Следующий месяц" disabled={month >= last}
-                onClick={() => move(1)}><ChevronRight /></button>
+              <Ui id="calendar.previous">
+                <button type="button" aria-label={tr('calendar.previous')} disabled={month <= first}
+                  onClick={() => move(-1)}><ChevronLeft /></button>
+              </Ui>
+              <Ui id="calendar.month">
+                <select aria-label={tr('calendar.month')} value={month.slice(5)}
+                  onChange={e => setView(month.slice(0, 5) + e.target.value)}>
+                  {months().map((label, i) => {
+                    const value = pad(i + 1)
+                    const target = month.slice(0, 5) + value
+                    return <option key={value} value={value} disabled={target < first || target > last}>{label}</option>
+                  })}
+                </select>
+              </Ui>
+              <Ui id="calendar.year">
+                <select aria-label={tr('calendar.year')} value={year} onChange={e => {
+                  const target = e.target.value.padStart(4, '0') + month.slice(4)
+                  setView(target < first ? first : target > last ? last : target)
+                }}>
+                  {Array.from({ length: endYear - startYear + 1 }, (_, i) =>
+                    <option key={i}>{endYear - i}</option>)}
+                </select>
+              </Ui>
+              <Ui id="calendar.next">
+                <button type="button" aria-label={tr('calendar.next')} disabled={month >= last}
+                  onClick={() => move(1)}><ChevronRight /></button>
+              </Ui>
             </div>
             <div className="calendar-days">
-              {['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(d => <span key={d}>{d}</span>)}
+              {[tr('calendar.mon'),tr('calendar.tue'),tr('calendar.wed'),tr('calendar.thu'),tr('calendar.fri'),tr('calendar.sat'),tr('calendar.sun')].map((d, index) => <span key={index}>{d}</span>)}
               {Array.from({ length: days }, (_, i) => {
                 const date = month + '-' + pad(i + 1)
-                return <button type="button" key={date} disabled={!allowed(date)}
+                return <Ui key={date} id="calendar.day" data={date}><button type="button" disabled={!allowed(date)}
                   style={i === 0 ? { gridColumnStart: offset + 1 } : undefined}
                   aria-label={displayDate(date)} aria-pressed={selected === date}
                   aria-current={date === today ? 'date' : undefined}
-                  onClick={() => choose(date)}>{i + 1}</button>
+                  onClick={() => choose(date)}>{i + 1}</button></Ui>
               })}
             </div>
             <div className="calendar-foot">
-              <button type="button" onClick={() => choose('')}>Очистить</button>
-              <button type="button" disabled={!allowed(today)} onClick={() => choose(today)}>Сегодня</button>
+              <Ui id="calendar.clear"><button type="button" onClick={() => choose('')}>{tr('calendar.clear')}</button></Ui>
+              <Ui id="calendar.today"><button type="button" disabled={!allowed(today)} onClick={() => choose(today)}>{tr('calendar.today')}</button></Ui>
             </div>
           </div>
         </dialog>, document.body,

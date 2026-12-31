@@ -1,43 +1,21 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { tr } from './terms'
+import { Ui } from './Parts'
+import { useState, type ReactNode } from 'react'
 import { Archive, ArchiveRestore, Ban, CircleCheck, Trash2 } from 'lucide-react'
 import type { Person } from './Clients'
 import { api, message, useData } from './api'
 import { useWorkspace } from './model'
 
-export type Target = { p: Person; x: number; y: number }
-
-export function ClientMenu({ p, x, y, profile, close }: Target & { profile: boolean; close: () => void }) {
+export function ClientCommands({ p, profile, close, confirm, ask, busy, wait, children }: {
+  p: Person; profile: boolean; close: () => void; confirm: boolean
+  ask: (value: boolean) => void; busy: boolean; wait: (value: boolean) => void; children: ReactNode
+}) {
   const { reload } = useWorkspace()
-  const ref = useRef<HTMLDialogElement>(null)
   const path = '/clients/' + p.id + '/actions'
   const { data, error } = useData<{ can_delete: boolean }>(path)
-  const [confirm, ask] = useState(false)
-  const [busy, wait] = useState(false)
   const [failure, fail] = useState('')
   const marked = p.client === 'blacklisted'
   const archived = p.archived || p.client === 'archived'
-
-  useLayoutEffect(() => {
-    const dialog = ref.current!
-    dialog.showModal()
-    dialog.focus({ preventScroll: true })
-    return () => dialog.close()
-  }, [])
-  useLayoutEffect(() => {
-    const dialog = ref.current!
-    function position() {
-      dialog.style.left = confirm ? '' : Math.max(8, Math.min(x, innerWidth - dialog.offsetWidth - 8)) + 'px'
-      dialog.style.top = confirm ? '' : Math.max(8, Math.min(y, innerHeight - dialog.offsetHeight - 8)) + 'px'
-    }
-    const observer = new ResizeObserver(position)
-    observer.observe(dialog)
-    position()
-    window.addEventListener('resize', position)
-    return () => {
-      observer.disconnect()
-      window.removeEventListener('resize', position)
-    }
-  }, [x, y, confirm])
 
   async function apply(action: string) {
     if (busy) return
@@ -54,31 +32,29 @@ export function ClientMenu({ p, x, y, profile, close }: Target & { profile: bool
     }
   }
 
-  return <dialog ref={ref} className={confirm ? 'client-confirm' : 'client-menu'}
-    aria-label={'Действия с клиентом ' + p.full_name}
-    onCancel={e => { e.preventDefault(); if (!busy) close() }}
-    onClick={e => { if (!busy && e.target === e.currentTarget) close() }}>
+  return <>
     {confirm ? <div>
-      <h2>Удалить клиента?</h2>
-      <p>Карточка «{p.full_name}» и контакты будут удалены без возможности восстановления.</p>
+      <h2>{tr('client.menu.delete_title')}</h2>
+      <p>{tr('client.menu.delete_message', { name: p.full_name })}</p>
       <div className="actions">
-        <button disabled={busy} onClick={close}>Отмена</button>
-        <button disabled={busy} className="danger" onClick={() => apply('delete')}>Удалить</button>
+        <Ui id="client.delete.cancel" data={p}><button disabled={busy} onClick={close}>{tr('client.menu.cancel')}</button></Ui>
+        <Ui id="client.delete.confirm" data={p}><button disabled={busy} className="danger" onClick={() => apply('delete')}>{tr('client.menu.delete')}</button></Ui>
       </div>
-    </div> : <div>
+    </div> : <Ui id="client.menu" data={p}><div>
       <strong>{p.full_name}</strong>
-      {archived ? <button disabled={busy} onClick={() => apply('restore')}>
-        <ArchiveRestore /> Вернуть из архива
-      </button> : <button disabled={busy} onClick={() => apply(marked ? 'unblacklist' : 'blacklist')}>
+      {archived ? <Ui id="client.restore" data={p}><button disabled={busy} onClick={() => apply('restore')}>
+        <ArchiveRestore /> {tr('client.menu.restore')}
+      </button></Ui> : <Ui id="client.blacklist" data={p}><button disabled={busy} onClick={() => apply(marked ? 'unblacklist' : 'blacklist')}>
         {marked ? <CircleCheck /> : <Ban />}
-        {marked ? 'Убрать из чёрного списка' : 'Добавить в чёрный список'}
-      </button>}
-      {data?.can_delete ? <button className="client-delete" disabled={busy} onClick={() => ask(true)}>
-        <Trash2 /> Удалить
-      </button> : data ? !archived &&
-        <button disabled={busy} onClick={() => apply('archive')}><Archive /> В архив</button>
-        : !error && <small>Проверяем связи…</small>}
-    </div>}
+        {marked ? tr('client.menu.unblacklist') : tr('client.menu.blacklist')}
+      </button></Ui>}
+      {data?.can_delete ? <Ui id="client.delete" data={p}><button className="client-delete" disabled={busy} onClick={() => ask(true)}>
+        <Trash2 /> {tr('client.menu.delete')}
+      </button></Ui> : data ? !archived &&
+        <Ui id="client.archive" data={p}><button disabled={busy} onClick={() => apply('archive')}><Archive /> {tr('client.menu.archive')}</button></Ui>
+        : !error && <small>{tr('client.menu.loading')}</small>}
+      {children}
+    </div></Ui>}
     {(failure || error) && <p role="alert">{failure || error}</p>}
-  </dialog>
+  </>
 }

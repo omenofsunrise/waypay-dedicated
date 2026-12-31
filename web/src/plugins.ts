@@ -1,3 +1,11 @@
+import { notificationClient } from './notifications'
+import { themeRegistry } from './theme'
+import { widgetRegistry, type Registration as WidgetRegistration } from './widgets'
+import { commandRegistry, type Registration } from './commands'
+import { searchRegistry, type SearchProvider } from './searchProviders'
+import { menuRegistry, type MenuRegistration } from './contextMenus'
+import { tr, installTerms, termRegistry } from './terms'
+import { elements, type ElementDescriptor } from './elements'
 import { ListEnd } from './ListEnd'
 import { useInfiniteList } from './InfiniteList'
 import { entityClient } from './entities'
@@ -23,7 +31,26 @@ export type Slot = 'overview' | 'page'
 type Cleanup = () => void
 type EditableTerm = { signed: string; total: number; value: string; onEdit: (value: string) => void }
 type NavigationContext = { hash: string; current: string; mobile: boolean }
+type ReverseAction = {
+  id: string; amount: number; paidOn: string; closed: boolean; payment: boolean
+  openDialog: () => void
+}
 export type Points = {
+  'contract.terminate': Contract
+  'contract.terminate.confirm': Contract
+  'contract.favorite': Points['contract.card']
+  'client.edit': Person
+  'client.new_contract': Person
+  'payment.submit': Contract
+  'payment.reverse': ReverseAction
+  'cash.reverse': ReverseAction
+  'overview.balance': number
+  'overview.limit': number
+  'overview.overdue': number
+  'overview.income': number
+  'overview.expense': number
+  'overview.new_contract': Points['overview.actions']
+  'overview.new_client': Points['overview.actions']
   'overview.actions': { instance: string; version: string }
   'navigation.sidebar': NavigationContext
   'navigation.toolbar': NavigationContext
@@ -63,6 +90,7 @@ export type Points = {
 export type LayerProps<T = unknown> = React.PropsWithChildren<{
   data: T
   route: string
+  element?: ElementDescriptor
   api: typeof api
   reload: () => void
   can: (permission: string) => boolean
@@ -76,10 +104,20 @@ export type Layer = {
   render: ComponentType<LayerProps>
   tab?: string
   entry?: string
+  patch?: import('./actions').ButtonPatch<unknown>
   column?: { table: string; label: string }
   order: number
 }
 export type ExtensionContext = Contributions & {
+  notification: ReturnType<typeof notificationClient>['notification']
+  theme: ReturnType<typeof themeRegistry>['theme']
+  widget: ReturnType<typeof widgetRegistry>['widget']
+  command: ReturnType<typeof commandRegistry>['command']
+  searchProvider: ReturnType<typeof searchRegistry>['searchProvider']
+  contextMenu: ReturnType<typeof menuRegistry>['contextMenu']
+  terms: ReturnType<typeof termRegistry>['terms']
+  t: typeof tr
+  elements: typeof elements
   entity: ReturnType<typeof entityClient>
   apiVersion: 1 | 2
   call: <T = unknown>(module: string, method: string, body?: object, key?: string) => Promise<T>
@@ -124,6 +162,12 @@ function mountedView(mount: HTMLElement) {
   }
 }
 export type Loaded = {
+  menus?: MenuRegistration[]
+  themes?: ReturnType<typeof themeRegistry>['themes']
+  widgets?: WidgetRegistration[]
+  commands?: Registration[]
+  providers?: SearchProvider[]
+  terms?: ReturnType<typeof termRegistry>['layers']
   layers?: Layer[]
   plugin: Plugin
   views: Partial<Record<Slot, ComponentType<WidgetProps>>>
@@ -135,9 +179,16 @@ async function load(
   cleanup: Set<() => void>,
   alive: () => boolean,
 ): Promise<Loaded> {
+  const registryTerms = termRegistry(p.id)
   const layers: Layer[] = []
   const views: Loaded['views'] = {}
   const controller = new AbortController()
+  const notices = notificationClient(p.id,p.sha256,controller.signal)
+  const { themes, theme } = themeRegistry(controller.signal)
+  const { widgets, widget } = widgetRegistry(p.id, p.ui.permission, controller.signal)
+  const { commands, command } = commandRegistry(p.id, p.ui.permission, controller.signal)
+  const { providers, searchProvider } = searchRegistry(p.id, p.ui.permission, controller.signal)
+  const { menus, contextMenu } = menuRegistry(p.id, controller.signal)
   const abort = () => controller.abort()
   let timeout: number | undefined
   try {
@@ -153,10 +204,19 @@ async function load(
     cleanup.add(abort)
     const context: ExtensionContext = {
       ...contributions(p.id, layers, controller.signal),
+      elements,
+      notification: notices.notification,
+      theme,
+      widget,
+      command,
+      contextMenu,
+      searchProvider,
+      terms: registryTerms.terms,
+      t: tr,
       apiVersion: p.ui.api,
       entity: entityClient(p.id, controller.signal),
       field(name) {
-        if (!/^[a-z][a-z0-9_-]*$/.test(name)) throw Error('Некорректное имя поля')
+        if (!/^[a-z][a-z0-9_-]*$/.test(name)) throw Error(tr('extension.field'))
         return 'wp:' + p.id + ':' + name
       },
       ListEnd,
@@ -166,7 +226,7 @@ async function load(
         const prefix = '/workspace/http/' + p.id + '/'
         const url = new URL(prefix + path.slice(1), location.origin)
         if (!path.startsWith('/') || !url.pathname.startsWith(prefix) || controller.signal.aborted)
-          return Promise.reject(Error('Некорректный маршрут расширения'))
+          return Promise.reject(Error(tr('extension.route')))
         return api(url.pathname + url.search, body, method, key)
       },
       rpc(method, body = {}, key) {
@@ -175,12 +235,12 @@ async function load(
       call(module, method, body = {}, key) {
         const target = registry.find(item => item.id === module && item.enabled)
         if (!target?.ui.rpc || !Object.hasOwn(target.ui.rpc, method) || controller.signal.aborted)
-          return Promise.reject(Error('Метод расширения недоступен'))
+          return Promise.reject(Error(tr('extension.method')))
         return api('/workspace/plugins/' + target.id + '/' + target.sha256 + '/rpc/' + method, body, 'POST', key)
       },
       contractTab(id, title, render, order = 0) {
         if (!/^[a-z][a-z0-9_-]*$/.test(id) || !title.trim())
-          throw Error('Некорректная вкладка договора')
+          throw Error(tr('extension.tab'))
         context.page('contract.tab.' + p.id + '.' + id, 'after', render as Layer['render'], order)
         layers[layers.length - 1]!.tab = title
       },
@@ -209,7 +269,7 @@ async function load(
           typeof render !== 'function' ||
           layers.some((l) => !l.entry && l.route === route && l.mode === mode)
         )
-          throw Error('Неверная или повторная регистрация страницы')
+          throw Error(tr('extension.page'))
         layers.push({ route, mode, render: render as Layer['render'], order })
       },
       register(slot, render) {
@@ -218,7 +278,7 @@ async function load(
           views[slot] ||
           typeof render !== 'function'
         )
-          throw Error('Неверная точка подключения')
+          throw Error(tr('extension.registration'))
         views[slot] = render
       },
     }
@@ -237,7 +297,7 @@ async function load(
         activation(),
         new Promise<never>((_, reject) => {
           timeout = window.setTimeout(
-            () => reject(Error('Истекло время запуска расширения')),
+            () => reject(Error(tr('extension.timeout'))),
             8000,
           )
         }),
@@ -249,8 +309,8 @@ async function load(
     if (!alive()) return { plugin: p, views: {} }
     if (!Object.keys(views).length && mount.hasChildNodes())
       views.overview = mountedView(mount)
-    if (!layers.length && !Object.keys(views).length)
-      throw Error('Нет зарегистрированных компонентов')
+    if (!notices.used && !themes.length && !widgets.length && !commands.length && !providers.length && !menus.length && !registryTerms.layers.length && !layers.length && !Object.keys(views).length)
+      throw Error(tr('extension.empty'))
     if (css) {
       const sheet = new CSSStyleSheet()
       sheet.replaceSync(css)
@@ -261,7 +321,7 @@ async function load(
         )
       })
     }
-    return { plugin: p, views, layers }
+    return { plugin: p, views, layers, themes: themes.slice(), widgets: widgets.slice(), commands: commands.slice(), providers: providers.slice(), menus: menus.slice(), terms: registryTerms.layers.slice() }
   } catch (e) {
     abort()
     return { plugin: p, views: {}, error: message(e) }
@@ -298,12 +358,14 @@ export function useExtensions(revision: number) {
         )
         if (active) {
           snapshot = list.some((entry) => entry.error) ? '' : current
+          installTerms(list)
           set({ list })
         }
       } catch (e) {
         if (active) {
           snapshot = ''
           reset()
+          installTerms([])
           set({ list: [], error: message(e) })
         }
       } finally {
@@ -313,6 +375,7 @@ export function useExtensions(revision: number) {
     void sync()
     return () => {
       active = false
+      installTerms([])
       window.clearTimeout(timer)
       reset()
     }

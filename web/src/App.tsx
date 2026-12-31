@@ -1,20 +1,18 @@
+import { dayPeriod, type Period } from './dayPeriod'
+import { Landscape } from './Landscape'
+import { useTheme } from './theme'
+import { coreSections } from './commands'
+import { CommandCenter, HomeCommands } from './CommandCenter'
+import { tr, locale } from './terms'
 import { Dashboard } from './Dashboard'
-import type { Summary } from './Contracts'
 import { Navigation } from './Navigation'
-import { useEffect, useLayoutEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   ArrowRight,
-  Wallet,
   LayoutGrid,
-  ContactRound,
-  FilePenLine,
-  FilePlus2,
   Settings2,
   CalendarDays,
-  UserRoundPlus,
-  UsersRound,
   Blocks,
-  ChevronRight,
   Box,
 } from 'lucide-react'
 import { Settings } from './Settings'
@@ -27,21 +25,20 @@ import {
   platform,
   start,
   useData,
-  money,
   type User,
   version,
 } from './api'
 import { useExtensions } from './plugins'
 import { useWorkspace, Workspace, type Action } from './model'
-import { Page, Slots, Wait } from './Parts'
+import { Ui, Page, Slots, Wait } from './Parts'
 import { Employees, Plugins } from './Views'
 import { Dialog } from './Dialog'
-import { Clients, RecentClients } from './Clients'
-function Brand() {
+import { Clients } from './Clients'
+function Brand({ name, image }: { name?: string; image?: string }) {
   return (
     <a className="brand" href="#overview">
-      <img src={logo} alt="" />
-      <span>WayPay</span>
+      <img src={image ?? logo} alt="" />
+      <span>{name ?? 'WayPay'}</span>
     </a>
   )
 }
@@ -50,18 +47,18 @@ function Login({ error }: { error?: string }) {
     <main className="login">
       <div className="card padded">
         <Brand />
-        <h1>Вход в систему</h1>
+        <h1>{tr('auth.title')}</h1>
         {error && <p role="alert">{error}</p>}
         {instance === 'waypay-demo' ? (
           <button className="primary" onClick={() => location.reload()}>
-            Войти локально
+            {tr('auth.local')}
           </button>
         ) : (
           <>
-            <p>Для входа откройте сервер в кабинете WayPay Platform.</p>
+            <p>{tr('auth.help')}</p>
             {platform && (
               <a href={platform + '/account?instance=' + instance}>
-                Перейти в кабинет <ArrowRight />
+                {tr('auth.cabinet')} <ArrowRight />
               </a>
             )}
             <form
@@ -71,7 +68,7 @@ function Login({ error }: { error?: string }) {
               }}
             >
               <label>
-                Токен доступа
+                {tr('auth.token')}
                 <input
                   required
                   autoComplete="off"
@@ -79,7 +76,7 @@ function Login({ error }: { error?: string }) {
                   name="token"
                 />
               </label>
-              <button className="primary">Войти</button>
+              <button className="primary">{tr('auth.submit')}</button>
             </form>
           </>
         )}
@@ -113,6 +110,7 @@ function listRoute(hash: string) {
 // Keep only the originating list mounted while a card is open. Its filters,
 // expanded journals and loaded rows are ready before the browser paints Back.
 function useListNavigation(close: (action?: Action) => void) {
+  const viewport = useRef<HTMLDivElement>(null)
   type Position = { hash: string; y: number }
   type Route = Position & { saved?: Position; client?: Position }
   const [route, navigate] = useState<Route>(() => ({ hash: location.hash.slice(1), y: 0 }))
@@ -121,7 +119,7 @@ function useListNavigation(close: (action?: Action) => void) {
     history.scrollRestoration = 'manual'
     function change() {
       const hash = location.hash.slice(1)
-      const y = window.scrollY
+      const y = viewport.current?.scrollTop ?? 0
       const card = /^(clients|sales)\/(?!new(?:[/?]|$)|list(?:[?]|$))[^/?]+/.test(hash)
       navigate(old => ({
         hash, y: old.saved?.hash === hash ? old.saved.y : old.client?.hash === hash ? old.client.y : 0,
@@ -138,8 +136,40 @@ function useListNavigation(close: (action?: Action) => void) {
       window.removeEventListener('hashchange', change)
     }
   }, [close])
-  useLayoutEffect(() => { window.scrollTo(0, route.y) }, [route])
-  return route
+  useLayoutEffect(() => { viewport.current?.scrollTo(0, route.y) }, [route])
+  return { ...route, viewport }
+}
+
+function OverviewBanner({ images }: { images?: Partial<Record<Period,string>> }) {
+  const [now, setNow] = useState(() => new Date())
+  useEffect(() => {
+    const refresh = () => setNow(new Date())
+    const timer = window.setInterval(refresh, 60_000)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [])
+
+  const period = dayPeriod(now.getHours())
+  const greeting = tr(`overview.greeting.${period}`)
+  const image = images?.[period]
+  return <section className="hero" data-period={period}>
+    {image ? <img className="landscape" src={image} alt="" /> : <Landscape period={period} />}
+    <h1>{tr('overview.title', { greeting })}</h1>
+    <p>
+      <CalendarDays />
+      <time>{now.toLocaleDateString(locale, {
+        weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
+      })}</time>
+    </p>
+    <div className="quick-actions" role="group" aria-label={tr('overview.actions')}>
+      <Page route="overview.actions" data={{ instance, version }}>
+        <HomeCommands />
+      </Page>
+    </div>
+  </section>
 }
 
 function Shell({ user }: { user: User }) {
@@ -149,51 +179,17 @@ function Shell({ user }: { user: User }) {
     [registry, sync] = useState(0)
   const plugins = useExtensions(registry)
   const [modal, open] = useState<Action>()
-  const { hash, saved, client } = useListNavigation(open)
+  const { hash, saved, client, viewport } = useListNavigation(open)
   const reload = () => fresh((v) => v + 1)
   const refreshPlugins = () => {
     sync((v) => v + 1)
     reload()
   }
   const pages = plugins.list.filter((p) => p.views.page)
-  const canCreateSale = can('sales.read') && can('sales.create') && can('people.read')
   const canNumber = can('sales.read') && can('sales.settings')
   const showPlugins = !canNumber || hash === 'plugins' || hash === 'settings/plugins'
   const sections = [
-    ...(canCreateSale ? [{ id: 'sales/new', title: 'Новая рассрочка', icon: FilePlus2 }] : []),
-    ...(can('sales.read')
-      ? [
-          {
-            id: 'sales',
-            title: 'Рассрочки',
-            icon: FilePenLine,
-          },
-        ]
-      : []),
-    ...(can('people.read')
-      ? [
-          {
-            id: 'clients',
-            title: 'Клиенты',
-            icon: ContactRound,
-          },
-        ]
-      : []),
-    ...(can('sales.investors') ? [{ id: 'investors', title: 'Финансы', icon: Wallet }] : []),
-    ...(can('employees.read')
-      ? [
-          {
-            id: 'employees',
-            title: 'Сотрудники',
-            icon: UsersRound,
-          },
-        ]
-      : []),
-    {
-      id: 'settings',
-      title: 'Настройки',
-      icon: Settings2,
-    },
+    ...coreSections(can),
     ...pages.map((p) => ({
       id: 'module/' + p.plugin.id,
       title: p.plugin.ui.title,
@@ -201,24 +197,34 @@ function Shell({ user }: { user: User }) {
     })),
   ]
   const nav = [
-    { id: 'overview', title: 'Главная', icon: LayoutGrid },
+    { id: 'overview', title: tr('navigation.overview'), icon: LayoutGrid },
     ...sections,
   ]
   const current =
     nav.find(
       (x) =>
         (x.id !== 'sales/new' && x.id === hash) ||
+        (x.id.startsWith('module/') && hash.startsWith(x.id + '?')) ||
         (x.id === 'investors' && hash.startsWith('investors?')) ||
         (x.id === 'settings' && ['plugins', 'settings/plugins'].includes(hash)) ||
         (['clients', 'sales'].includes(x.id) && hash.startsWith(x.id + '/')),
     ) || nav[0]!
-  const activeItem = canCreateSale && /^sales\/new(?:[/?]|$)/.test(hash) ? 'sales/new' : current.id
+  const activeItem = sections.some(s => s.id === 'sales/new') && /^sales\/new(?:[/?]|$)/.test(hash) ? 'sales/new' : current.id
+  const preferenceKey = JSON.stringify(['waypay.theme',instance,user.user_id])
+  const modes = ['default','light','dark','system'] as const
+  type Choice = typeof modes[number]
+  const [choice, choose] = useState<Choice>(() => {
+    try { return modes.find(m => m === localStorage.getItem(preferenceKey)) ?? 'default' }
+    catch { return 'default' }
+  })
+  const theme = useTheme(plugins.list,activeItem,choice === 'default' ? undefined : choice)
   const extension = pages.find((p) => 'module/' + p.plugin.id === current.id)
   const local = instance === 'waypay-demo'
   return (
     <Workspace.Provider
       value={{
         user,
+        scrollToTop: () => viewport.current?.scrollTo(0, 0),
         returnList: client?.hash ?? saved?.hash,
         revision,
         can,
@@ -228,73 +234,69 @@ function Shell({ user }: { user: User }) {
         refreshPlugins,
       }}
     >
+      <CommandCenter sections={sections}>
       <div className="workspace-shell">
-        <Navigation brand={<Brand />} items={nav} current={activeItem} hash={hash} />
-        {(saved || listRoute(hash)) && (
-          <main key={saved?.hash ?? hash} hidden={!!saved}>
-            <Directory hash={saved?.hash ?? hash} />
-          </main>
-        )}
-        {can('people.read') && (client || hash.startsWith('clients/')) && (
-          <main key="client-card" hidden={!!client}>
-            <Page route="clients" data={{ hash: client?.hash ?? hash }}>
-              <Clients id={(client?.hash ?? hash).split('/')[1] || ''} />
-            </Page>
-          </main>
-        )}
-        {!listRoute(hash) && current.id !== 'clients' && <main key={current.id + '-page'}>
-          {current.id === 'overview' && (
-            <Page route="overview" data={{ instance, version }}>
-              <section className="hero">
-                <h1>Главная</h1>
-                <p>
-                  <CalendarDays />
-                  <time>{new Date().toLocaleDateString('ru-RU', {
-                    weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
-                  })}</time>
-                </p>
-                <div className="quick-actions" role="group" aria-label="Быстрые действия">
-                  <Page route="overview.actions" data={{ instance, version }}>
-                    {canCreateSale && (
-                      <a href="#sales/new"><FilePenLine />Новая рассрочка</a>
-                    )}
-                    {can('people.read') && can('people.manage') && (
-                      <a href="#clients/new"><UserRoundPlus />Новый клиент</a>
-                    )}
+        <Navigation brand={<Brand name={theme.name} image={theme.logo} />} items={nav} current={activeItem} hash={hash} />
+        <div className="workspace-content" ref={viewport}>
+          {(saved || listRoute(hash)) && (
+            <main key={saved?.hash ?? hash} hidden={!!saved}>
+              <Directory hash={saved?.hash ?? hash} />
+            </main>
+          )}
+          {can('people.read') && (client || hash.startsWith('clients/')) && (
+            <main key="client-card" hidden={!!client}>
+              <Page route="clients" data={{ hash: client?.hash ?? hash }}>
+                <Clients id={(client?.hash ?? hash).split('/')[1] || ''} />
+              </Page>
+            </main>
+          )}
+          {!listRoute(hash) && current.id !== 'clients' && <main key={current.id + '-page'}>
+            {current.id === 'overview' && (
+              <Page route="overview" data={{ instance, version }}>
+                <Dashboard>
+                  <Ui id="overview.banner">
+                    <OverviewBanner images={theme.banner} />
+                  </Ui>
+                </Dashboard>
+                <Slots slot="overview" list={plugins.list} />
+                <footer>
+                  {theme.name ?? 'WayPay Dedicated'} ·{' '}
+                  {local
+                    ? tr('overview.local')
+                    : [instance, version].filter(Boolean).join(' · ')}
+                </footer>
+              </Page>
+            )}
+            {current.id === 'settings' && <>
+              <label className="theme-picker">{tr('theme.title')}
+                <select value={choice} onChange={event => {
+                  const value = event.target.value as Choice
+                  choose(value)
+                  try { localStorage.setItem(preferenceKey,value) } catch { /* session only */ }
+                }}>
+                  {modes.map(m => <option key={m} value={m}>{tr(`theme.${m}`)}</option>)}
+                </select>
+              </label>
+              {canNumber && (
+                <div className="settings-links" role="navigation" aria-label={tr('settings.tabs')}>
+                  <Page route="settings.tabs" data={{ hash, showPlugins }}>
+                    <Ui id="settings.tab.general"><a href="#settings" aria-current={!showPlugins ? 'page' : undefined}><Settings2 />{tr('settings.general')}</a></Ui>
+                    <Ui id="settings.tab.plugins"><a href="#settings/plugins" aria-current={showPlugins ? 'page' : undefined}><Blocks />{tr('settings.plugins')}</a></Ui>
                   </Page>
                 </div>
-              </section>
-              <Dashboard sections={sections} />
-              {can('sales.read') && <OverdueContracts />}
-              {can('people.read') && <RecentClients />}
-              <Slots slot="overview" list={plugins.list} />
-              <footer>
-                WayPay Dedicated ·{' '}
-                {local
-                  ? 'Локальный сервер'
-                  : [instance, version].filter(Boolean).join(' · ')}
-              </footer>
-            </Page>
-          )}
-          {current.id === 'settings' && <>
-            {canNumber && (
-              <div className="settings-links" role="navigation" aria-label="Разделы настроек">
-                <Page route="settings.tabs" data={{ hash, showPlugins }}>
-                  <a href="#settings" aria-current={!showPlugins ? 'page' : undefined}><Settings2 />Общие</a>
-                  <a href="#settings/plugins" aria-current={showPlugins ? 'page' : undefined}><Blocks />Расширения</a>
-                </Page>
-              </div>
-            )}
-            {showPlugins
-              ? <Page route="plugins" data={{ hash }}><Plugins error={plugins.error} /></Page>
-              : <Page route="settings" data={{ hash }}><Settings /></Page>}
-          </>}
-          {current.id === 'sales' && <Page route="sales" data={{ hash }}><Sales path={hash.slice(6)} /></Page>}
-          {current.id === 'employees' && <Employees />}
-          {extension && <Slots list={[extension]} slot="page" />}
-        </main>}
+              )}
+              {showPlugins
+                ? <Page route="plugins" data={{ hash }}><Plugins error={plugins.error} /></Page>
+                : <Page route="settings" data={{ hash }}><Settings /></Page>}
+            </>}
+            {current.id === 'sales' && <Page route="sales" data={{ hash }}><Sales path={hash.slice(6)} /></Page>}
+            {current.id === 'employees' && <Employees />}
+            {extension && <Slots list={[extension]} slot="page" data={{ hash, recordId: new URLSearchParams(hash.split('?')[1]).get('record') }} />}
+          </main>}
+        </div>
       </div>
       {modal && <Dialog action={modal} close={() => open(undefined)} />}
+      </CommandCenter>
     </Workspace.Provider>
   )
 }
@@ -307,30 +309,5 @@ function Directory({ hash }: { hash: string }) {
     return <Page route="investors" data={{ hash }}><Investors query={new URLSearchParams(hash.split('?')[1])} /></Page>
   if (hash.startsWith('sales') && can('sales.read'))
     return <Page route="sales" data={{ hash }}><Sales path={hash.slice(6)} /></Page>
-  return <p role="alert">Нет доступа к разделу</p>
-}
-
-function OverdueContracts() {
-  const { revision } = useWorkspace()
-  const { data, error } = useData<{ items: Summary[]; total: number }>(
-    '/sales?filter=overdue&limit=3', revision,
-  )
-  if (!data) return <Wait error={error} />
-  if (!data.total) return null
-  return (
-    <section className="card overdue-summary">
-
-        <div className="line">
-          <h2>Договоры с просрочкой · {data.total}</h2>
-          <a href="#sales/list?filter=overdue">Показать все <ArrowRight /></a>
-        </div>
-        {data.items.map(s => (
-          <a className="overdue-item" key={s.id} href={'#sales/' + s.id + '?filter=overdue'}>
-            <div>{s.customer}<small>Договор №{s.number}</small></div>
-            <strong>{money(s.overdue)}</strong>
-            <ChevronRight />
-          </a>
-        ))}
-    </section>
-  )
+  return <p role="alert">{tr('auth.error')}</p>
 }

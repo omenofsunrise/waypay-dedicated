@@ -1,7 +1,8 @@
+import { tr } from './terms'
 import { useState, type FormEvent } from 'react'
 import { Hash } from 'lucide-react'
 import { api, message, useData } from './api'
-import { Title, Wait } from './Parts'
+import { Ui, Title, Wait } from './Parts'
 
 export const numberingPath = '/sales/settings/numbering'
 export type Numbering = { current: number; minimum: number }
@@ -37,37 +38,43 @@ export function Settings() {
 
   return (
     <>
-      <Title>Общие настройки</Title>
+      <Title>{tr('settings.title')}</Title>
       <section className="card padded contract-settings">
-        <h2><Hash /> Нумерация договоров</h2>
+        <h2><Hash /> {tr('settings.numbering')}</h2>
         {!state ? <Wait error={error} /> : (
           <form onSubmit={save}>
             <label>
-              Текущий номер договора
-              <input inputMode="numeric" required value={value} disabled={busy}
-                onChange={e => {
-                  if (!/^\d*$/.test(e.target.value)) return
-                  edit(e.target.value)
-                  fail('')
-                }} />
+              {tr('settings.current')}
+              <Ui id="settings.number">
+                <input inputMode="numeric" required value={value} disabled={busy}
+                  onChange={e => {
+                    if (!/^\d*$/.test(e.target.value)) return
+                    edit(e.target.value)
+                    fail('')
+                  }} />
+              </Ui>
             </label>
             <div className="next-number">
-              Следующий договор <b>{valid ? '№' + (number + 1) : '—'}</b>
+              {tr('settings.next')} <b>{valid ? '№' + (number + 1) : '—'}</b>
             </div>
-            <small>Номера оформленных договоров сохранятся. Минимальное значение — {state.minimum}.</small>
-            {!valid && <span role="alert">Введите целое число от {state.minimum} до 9007199254740990.</span>}
+            <small>{tr('settings.help')} {state.minimum}.</small>
+            {!valid && <span role="alert">{tr('settings.range', { minimum: state.minimum })}</span>}
             {issue && <span role="alert">{issue}</span>}
-            {saved && input === undefined && <span role="status">Номер сохранён</span>}
+            {saved && input === undefined && <span role="status">{tr('settings.saved')}</span>}
             <div className="actions">
-              <button type="button" disabled={busy} onClick={() => {
-                setSaved(undefined)
-                edit(undefined)
-                fail('')
-                refresh(n => n + 1)
-              }}>Обновить данные</button>
-              <button className="primary" disabled={!valid || busy || number === state.current}>
-                {busy ? 'Сохранение…' : 'Сохранить'}
-              </button>
+              <Ui id="settings.refresh">
+                <button type="button" disabled={busy} onClick={() => {
+                  setSaved(undefined)
+                  edit(undefined)
+                  fail('')
+                  refresh(n => n + 1)
+                }}>{tr('settings.refresh')}</button>
+              </Ui>
+              <Ui id="settings.save">
+                <button className="primary" disabled={!valid || busy || number === state.current}>
+                  {busy ? tr('settings.saving') : tr('settings.save')}
+                </button>
+              </Ui>
             </div>
           </form>
         )}

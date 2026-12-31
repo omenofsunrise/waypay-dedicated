@@ -1,3 +1,6 @@
+import { useContextMenu } from './useContextMenu'
+import { ru } from './ru'
+import { tr, locale } from './terms'
 import { Comments } from './Comments'
 import { usePagedApi, type ListPage } from './InfiniteList'
 import { NameInput } from './NameInput'
@@ -13,7 +16,7 @@ import { Search, ArrowLeftRight, ArrowLeft, MessageSquareText, FileX2, Plus, X, 
 import { api, date, terminationDate, money, useData, message, field } from './api'
 import { useWorkspace } from './model'
 import { extraFields } from './extra-fields'
-import { Wait, Title, Page } from './Parts'
+import { Ui, Wait, Title, Page } from './Parts'
 import { ClientInfo, PersonSummary } from './ClientInfo'
 import { ClientEditor, type Person } from './Clients'
 import { useDraft, useDraftForm } from './drafts'
@@ -88,7 +91,7 @@ export function Sales({ path }: { path: string }) {
             draftHash={'#sales/new' + (params ? '?' + params : '')}
           />
         ) : (
-          <p role="alert">Нет прав на оформление рассрочки</p>
+          <p role="alert">{tr('contract.error.permission')}</p>
         )
       ) : page && page !== 'list' ? (
         <Details key={path} id={page} query={q} />
@@ -106,8 +109,10 @@ function SelectedGuarantor({ person, remove }: {
   return <div className="selected-guarantor">
     {full ? <ClientInfo compact customer={false} person={full} /> :
       <span>{person.full_name}{error && <small role="alert">{error}</small>}</span>}
-    <button className="party-remove" type="button" onClick={remove}
-      title="Убрать поручителя" aria-label={'Убрать поручителя ' + person.full_name}><X /></button>
+    <Ui id="guarantor.remove">
+      <button className="party-remove" type="button" onClick={remove}
+        title={tr('guarantor.remove')} aria-label={(tr('guarantor.remove') + " ") + person.full_name}><X /></button>
+    </Ui>
   </div>
 }
 
@@ -133,28 +138,32 @@ function Picker({
     <div className="sale-picker">
       <div className="party-search">
         <Search />
-        <input
-          aria-label={customer ? 'Поиск клиента' : 'Поиск поручителя'}
-          placeholder="ФИО, телефон или почта"
-          autoFocus={!!collapse}
-          autoComplete="off"
-          value={q}
-          onChange={(e) => set(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') e.preventDefault()
-          }}
-        />
-        {(q || collapse) && <button type="button" className="party-remove"
-          aria-label={q ? 'Очистить поиск' : 'Закрыть поиск'}
-          onClick={() => q ? set('') : collapse?.()}><X /></button>}
+        <Ui id={customer ? 'contract.field.client' : 'contract.field.guarantor'}>
+          <input
+            aria-label={customer ? tr('contract.search_client') : tr('contract.search_guarantor')}
+            placeholder={tr('contract.search_placeholder')}
+            autoFocus={!!collapse}
+            autoComplete="off"
+            value={q}
+            onChange={(e) => set(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') e.preventDefault()
+            }}
+          />
+        </Ui>
+        {(q || collapse) && <Ui id="person.clear"><button type="button" className="party-remove"
+          aria-label={q ? tr('contract.clear_search') : tr('contract.close_search')}
+          onClick={() => q ? set('') : collapse?.()}><X /></button></Ui>}
       </div>
       {q.trim() && <div className="sale-picker-results">
-        {!more && options?.length === 0 && <small>Нет подходящих записей</small>}
+        {!more && options?.length === 0 && <small>{tr('contract.no_match')}</small>}
         {options?.map((p) => (
           <div className="person-result" key={p.id}>
-            <button type="button" className="person-pick" onClick={() => { pick(p); set('') }}>
-              <PersonSummary person={p} />
-            </button>
+            <Ui id="person.pick" data={p}>
+              <button type="button" className="person-pick" onClick={() => { pick(p); set('') }}>
+                <PersonSummary person={p} />
+              </button>
+            </Ui>
             <ClientInfo person={p} onPick={() => { pick(p); set('') }} customer={customer} />
           </div>
         ))}
@@ -236,7 +245,7 @@ function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () 
   )
   const [selected, select] = useState<Person | null>()
   const client = selected === undefined ? preset.data : selected
-  const { can } = useWorkspace()
+  const { can, scrollToTop } = useWorkspace()
   const [investor, choose] = useState(saved?.investor ?? '')
   const options = useData<{id: string; name: string}[]>('/sales/investor-options')
   // Сохраняем поручителей из старых черновиков с полями внутри договора.
@@ -280,7 +289,7 @@ function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () 
   async function preview(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     if (!client?.client_id) {
-      fail('Выберите клиента из списка')
+      fail(tr('contract.error.choose_client'))
       return
     }
     const d = new FormData(e.currentTarget)
@@ -310,16 +319,16 @@ function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () 
         })),
       }
       if (draft.initial > 0 && !can('sales.pay'))
-        throw Error('Для оформления договора с авансом нужно право регистрации оплат')
-      if (!investor) throw Error('Выберите инвестора')
+        throw Error(tr('contract.error.advance_access'))
+      if (!investor) throw Error(tr('contract.error.investor'))
       if (total > 0 && draft.initial >= total)
-        throw Error('Первоначальный взнос должен быть меньше стоимости товаров')
+        throw Error(tr('contract.error.advance'))
       const plan = await api<Plan & { guarantors: string[] }>(
         '/sales/preview',
         draft,
       )
       setReview({ draft, plan, key: crypto.randomUUID() })
-      window.scrollTo(0, 0)
+      scrollToTop?.()
     } catch (e) {
       fail(message(e))
     } finally {
@@ -349,11 +358,13 @@ function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () 
     <>
       {adding && (
         <div className="directory">
-          <button type="button" className="back" onClick={returnToSale}>
-            <ArrowLeft /> К рассрочке
-          </button>
+          <Ui id="contract.back_to_draft">
+            <button type="button" className="back" onClick={returnToSale}>
+              <ArrowLeft /> {tr('contract.back_to_draft')}
+            </button>
+          </Ui>
           {adding === 'guarantor' && people.length + fresh.length >= 20 ? (
-            <Wait error="Можно добавить до 20 поручителей" />
+            <Wait error={tr('contract.error.guarantor_limit')} />
           ) : can('people.manage') ? (
             <ClientEditor
               key={adding}
@@ -375,18 +386,20 @@ function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () 
               }}
             />
           ) : (
-            <Wait error={adding === 'guarantor' ? 'Нет прав для добавления поручителя' : 'Нет прав для добавления клиента'} />
+            <Wait error={adding === 'guarantor' ? tr('contract.error.create_client') : tr('contract.error.create_guarantor')} />
           )}
         </div>
       )}
       <div hidden={!!adding} className={review ? undefined : 'sale-create'}>
         <div className="sale-heading">
-          <a className="sale-return" href="#sales" aria-label="Все рассрочки" title="Все рассрочки">
-            <ArrowLeft />
-          </a>
+          <Ui id="contract.back_to_list">
+            <a className="sale-return" href="#sales" aria-label={tr('contract.back_to_list')} title={tr('contract.back_to_list')}>
+              <ArrowLeft />
+            </a>
+          </Ui>
           <Title actions={draft.notice}>
-            {review ? 'Проверка рассрочки' : 'Новая рассрочка'}
-            {numbering && <span title="Номер присваивается при сохранении"> №{numbering.current + 1}</span>}
+            {review ? tr('contract.review') : tr('contract.create_title')}
+            {numbering && <span title={tr('contract.number_hint')}> №{numbering.current + 1}</span>}
           </Title>
         </div>
         <div hidden={!!review}>
@@ -395,16 +408,18 @@ function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () 
               <section className="card padded sale-parties">
                 <div className="sale-party">
                   <div className="line">
-                    <h2>Клиент</h2>
-                    {client ? <button className="party-link" type="button" onClick={() => select(null)}>
-                      <ArrowLeftRight /> Заменить
-                    </button> : can('people.manage') && (
-                      <a
-                        href={draftHash.replace('#sales/new', '#sales/new/client')}
-                        onClick={() => setOpenedHere(true)}
-                      >
-                        <Plus /> Создать клиента
-                      </a>
+                    <h2>{tr('contract.client')}</h2>
+                    {client ? <Ui id="contract.change_client"><button className="party-link" type="button" onClick={() => select(null)}>
+                      <ArrowLeftRight /> {tr('contract.change_client')}
+                    </button></Ui> : can('people.manage') && (
+                      <Ui id="contract.new_client">
+                        <a
+                          href={draftHash.replace('#sales/new', '#sales/new/client')}
+                          onClick={() => setOpenedHere(true)}
+                        >
+                          <Plus /> {tr('contract.new_client')}
+                        </a>
+                      </Ui>
                     )}
                   </div>
                   {client ? (
@@ -422,23 +437,27 @@ function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () 
                 </div>
                 <div className="sale-party">
                   <div className="line">
-                    <h2>Поручители</h2>
+                    <h2>{tr('contract.guarantors')}</h2>
                     {can('people.manage') && people.length + fresh.length < 20 && (
-                      <a
-                        href={draftHash.replace('#sales/new', '#sales/new/guarantor')}
-                        onClick={() => setOpenedHere(true)}
-                      >
-                        <Plus /> Создать поручителя
-                      </a>
+                      <Ui id="contract.new_guarantor">
+                        <a
+                          href={draftHash.replace('#sales/new', '#sales/new/guarantor')}
+                          onClick={() => setOpenedHere(true)}
+                        >
+                          <Plus /> {tr('contract.new_guarantor')}
+                        </a>
+                      </Ui>
                     )}
                   </div>
                   {people.map(p => <SelectedGuarantor key={p.id} person={p}
                     remove={() => setPeople(people.filter(v => v !== p))} />)}
                   {people.length + fresh.length < 20 && (
                     people.length && !finding ? (
-                      <button type="button" className="party-link" onClick={() => findMore(true)}>
-                        <Search /> Ещё поручитель
-                      </button>
+                      <Ui id="contract.more_guarantors">
+                        <button type="button" className="party-link" onClick={() => findMore(true)}>
+                          <Search /> {tr('contract.more_guarantors')}
+                        </button>
+                      </Ui>
                     ) : <Picker
                       q={guarantorSearch} set={searchGuarantor}
                       collapse={people.length ? () => findMore(false) : undefined}
@@ -449,13 +468,15 @@ function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () 
                 </div>
                 <div className="sale-party sale-investor">
                   <div className="line">
-                    <h2 id="sale-investor-title">Инвестор</h2>
+                    <h2 id="sale-investor-title">{tr('contract.investor')}</h2>
                   </div>
                   <div className="sale-investor-select">
-                    <select aria-labelledby="sale-investor-title" required value={investor} onChange={e => choose(e.target.value)}>
-                      <option value="" disabled>Выберите инвестора</option>
-                      {options.data?.map(i => <option key={i.id} value={i.id}>{i.name}</option>)}
-                    </select>
+                    <Ui id="contract.field.investor" data={investor}>
+                      <select aria-labelledby="sale-investor-title" required value={investor} onChange={e => choose(e.target.value)}>
+                        <option value="" disabled>{tr('contract.error.investor')}</option>
+                        {options.data?.map(i => <option key={i.id} value={i.id}>{i.name}</option>)}
+                      </select>
+                    </Ui>
                     <ChevronDown aria-hidden="true" />
                   </div>
                   {options.error && <small role="alert">{options.error}</small>}
@@ -463,120 +484,140 @@ function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () 
                 {fresh.map((i) => (
                   <div className="fields" key={i}>
                     <label>
-                      Фамилия
-                      <NameInput name="last_name" suffix={i} />
+                      {tr('guarantor.last_name')}
+                      <Ui id="guarantor.last_name"><NameInput name="last_name" suffix={i} /></Ui>
                     </label>
                     <label>
-                      Имя
-                      <NameInput name="first_name" suffix={i} />
+                      {tr('guarantor.first_name')}
+                      <Ui id="guarantor.first_name"><NameInput name="first_name" suffix={i} /></Ui>
                     </label>
                     <label>
-                      Отчество
-                      <NameInput name="middle_name" suffix={i} />
+                      {tr('guarantor.middle_name')}
+                      <Ui id="guarantor.middle_name"><NameInput name="middle_name" suffix={i} /></Ui>
                     </label>
                     <label>
-                      Телефон
-                      <input type="tel" name={'phone' + i} required
-                        onChange={event => {
-                          const input = event.currentTarget
-                          input.value = input.value.replace(/[^0-9+() -]/g, '').replace(/(?!^)\+/g, '')
-                        }} />
+                      {tr('guarantor.phone')}
+                      <Ui id="guarantor.phone">
+                        <input type="tel" name={'phone' + i} required
+                          onChange={event => {
+                            const input = event.currentTarget
+                            input.value = input.value.replace(/[^0-9+() -]/g, '').replace(/(?!^)\+/g, '')
+                          }} />
+                      </Ui>
                     </label>
-                    <button
-                      type="button"
-                      onClick={() => add(fresh.filter((k) => k !== i))}
-                    >
-                      Убрать
-                    </button>
+                    <Ui id="guarantor.remove_draft">
+                      <button
+                        type="button"
+                        onClick={() => add(fresh.filter((k) => k !== i))}
+                      >
+                        {tr('guarantor.remove_draft')}
+                      </button>
+                    </Ui>
                   </div>
                 ))}
               </section>
               <section className="card padded">
                 <div className="line">
-                  <h2>Товары и цены</h2>
-                  <div className="markup-unit" role="group" aria-label="Единица надбавки">
-                    <button type="button" aria-pressed={unit === 'percent'}
-                      onClick={() => setUnit('percent')}>%</button>
-                    <button type="button" aria-pressed={unit === 'amount'}
-                      onClick={() => setUnit('amount')}>₽</button>
+                  <h2>{tr('contract.goods')}</h2>
+                  <div className="markup-unit" role="group" aria-label={tr('contract.prices.unit')}>
+                    <Ui id="goods.percent">
+                      <button type="button" aria-pressed={unit === 'percent'}
+                        onClick={() => setUnit('percent')}>%</button>
+                    </Ui>
+                    <Ui id="goods.amount">
+                      <button type="button" aria-pressed={unit === 'amount'}
+                        onClick={() => setUnit('amount')}>₽</button>
+                    </Ui>
                   </div>
                 </div>
                 {items.map(({ i, markup, sell }) => (
                   <div key={i} className="sale-item">
                     <label>
-                      Товар
-                      <input required name={'name' + i} />
+                      {tr('contract.prices.name')}
+                      <Ui id="goods.name"><input required name={'name' + i} /></Ui>
                     </label>
                     <label>
-                      Штук
-                      <input
-                        required
-                        type="number" {...integerInput}
-                        min="1"
-                        max="100000"
-                        data-price=""
-                        value={prices[i]!.quantity}
-                        onChange={e => updatePrice(i, { quantity: e.target.value })}
-                        name={'quantity' + i}
-                      />
+                      {tr('contract.prices.quantity')}
+                      <Ui id="goods.quantity">
+                        <input
+                          required
+                          type="number" {...integerInput}
+                          min="1"
+                          max="100000"
+                          data-price=""
+                          value={prices[i]!.quantity}
+                          onChange={e => updatePrice(i, { quantity: e.target.value })}
+                          name={'quantity' + i}
+                        />
+                      </Ui>
                     </label>
                     <label>
-                      Закупка, ₽/шт.
-                      <RublesInput name={'buy' + i} value={prices[i]!.buy}
-                        onEdit={buy => updatePrice(i, { buy })} />
+                      {tr('contract.prices.buy')}
+                      <Ui id="goods.buy">
+                        <RublesInput name={'buy' + i} value={prices[i]!.buy}
+                          onEdit={buy => updatePrice(i, { buy })} />
+                      </Ui>
                     </label>
                     <label>
-                      Надбавка, {unit === 'percent' ? '%' : '₽/шт.'}
-                      <RublesInput name={'markup' + i} value={markup} placeholder="0"
-                        onEdit={value => updatePrice(i, { source: unit, value })} />
+                      {tr('contract.prices.markup')} {unit === 'percent' ? '%' : tr('contract.prices.rubles')}
+                      <Ui id="goods.markup">
+                        <RublesInput name={'markup' + i} value={markup} placeholder="0"
+                          onEdit={value => updatePrice(i, { source: unit, value })} />
+                      </Ui>
                     </label>
                     <label>
-                      Цена, ₽/шт.
-                      <RublesInput name={'sell' + i} value={sell}
-                        onEdit={value => updatePrice(i, { source: 'sell', value })} />
+                      {tr('contract.prices.sell')}
+                      <Ui id="goods.sell">
+                        <RublesInput name={'sell' + i} value={sell}
+                          onEdit={value => updatePrice(i, { source: 'sell', value })} />
+                      </Ui>
                     </label>
                     {rows.length > 1 && (
-                      <button
-                        type="button"
-                        aria-label="Убрать товар"
-                        onClick={() => {
-                          const next = { ...prices }
-                          delete next[i]
-                          setPrices(next)
-                          setRows(rows.filter(r => r !== i))
-                        }}
-                      >
-                        <X />
-                      </button>
+                      <Ui id="goods.remove">
+                        <button
+                          type="button"
+                          aria-label={tr('contract.prices.remove')}
+                          onClick={() => {
+                            const next = { ...prices }
+                            delete next[i]
+                            setPrices(next)
+                            setRows(rows.filter(r => r !== i))
+                          }}
+                        >
+                          <X />
+                        </button>
+                      </Ui>
                     )}
                   </div>
                 ))}
                 <div className="sale-products-footer">
                   {rows.length < 100 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const id = Math.max(...rows) + 1
-                        setPrices({ ...prices, [id]: emptyPrice })
-                        setRows([...rows, id])
-                      }}
-                    >
-                      <Plus />
-                      Добавить товар
-                    </button>
+                    <Ui id="goods.add">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const id = Math.max(...rows) + 1
+                          setPrices({ ...prices, [id]: emptyPrice })
+                          setRows([...rows, id])
+                        }}
+                      >
+                        <Plus />
+                        {tr('contract.prices.add')}
+                      </button>
+                    </Ui>
                   )}
                   <div className="sale-total">
-                    <span>Итого за товары</span>
+                    <span>{tr('contract.prices.total')}</span>
                     <b>{money(total)}</b>
                   </div>
                 </div>
               </section>
               <section className="card padded">
-                <h2>Рассрочка</h2>
+                <h2>{tr('contract.terms')}</h2>
                 <div className="fields sale-terms">
                   <Page route="contract.field.signed" data={{ signed, total, value: signed, onEdit: sign }}>
                     <label>
-                      Дата рассрочки
+                      {tr('contract.field.signed')}
                       <DateInput
                         name="signed"
                         defaultValue={signed}
@@ -588,7 +629,7 @@ function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () 
                   </Page>
                   <Page route="contract.field.initial" data={{ signed, total, value: initial.amount, onEdit: (value: string) => setDeposit({ source: 'amount', value }) }}>
                     <label>
-                      Первоначальный взнос, ₽
+                      {tr('contract.field.initial')}
                       <RublesInput
                         name="initial"
                         value={initial.amount}
@@ -598,7 +639,7 @@ function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () 
                   </Page>
                   <Page route="contract.field.initial_percent" data={{ signed, total, value: initial.percent, onEdit: (value: string) => setDeposit({ source: 'percent', value }) }}>
                     <label>
-                      Первоначальный взнос, %
+                      {tr('contract.field.initial_percent')}
                       <RublesInput
                         name="initial_percent"
                         value={initial.percent}
@@ -609,7 +650,7 @@ function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () 
                   </Page>
                   <Page route="contract.field.first" data={{ signed, total }}>
                     <label>
-                      Начало выплат
+                      {tr('contract.field.first')}
                       <DateInput
                         key={signed}
                         min={signed ? new Date(Date.parse(signed) + 86400000).toISOString().slice(0, 10) : undefined}
@@ -621,7 +662,7 @@ function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () 
                   </Page>
                   <Page route="contract.field.months" data={{ signed, total }}>
                     <label>
-                      Срок в месяцах
+                      {tr('contract.field.months')}
                       <input
                         type="number" {...integerInput}
                         min="1"
@@ -632,7 +673,7 @@ function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () 
                       />
                     </label>
                   </Page>
-                  <button className="primary">Рассчитать график <ChevronRight /></button>
+                  <Ui id="contract.calculate"><button className="primary">{tr('contract.calculate')} <ChevronRight /></button></Ui>
                 </div>
               </section>
               <Page route="contract.create.fields" data={{ signed, total }} />
@@ -641,7 +682,7 @@ function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () 
         </div>
         {review && (
           <>
-            {review.plan.quote && <p role="status">Расширение изменило условия. Проверьте цены и график перед подтверждением.</p>}
+            {review.plan.quote && <p role="status">{tr('contract.quote')}</p>}
             {client && <div className="line card padded">
               <PersonSummary person={client} />
               <ClientInfo person={client} />
@@ -651,23 +692,26 @@ function SaleForm({ person, adding, draftHash, reset }: SaleProps & { reset: () 
               plan={review.plan}
               names={review.plan.guarantors}
             />
-            <p>Инвестор · {options.data?.find(i => i.id === review.draft.investor_id)?.name}.
-              Из кассы спишется {money(review.draft.items.reduce((sum, i) => sum + i.buy * i.quantity, 0))} за товары.</p>
-            <p>После подтверждения изменить условия рассрочки будет нельзя.</p>
+            <p>{tr('contract.review_investor', { investor: options.data?.find(i => i.id === review.draft.investor_id)?.name, amount: money(review.draft.items.reduce((sum, i) => sum + i.buy * i.quantity, 0)) })}</p>
+            <p>{tr('contract.confirm_warning')}</p>
             <div className="actions">
-              <button
-                disabled={busy}
-                onClick={() => {
-                  setReview(undefined)
-                  fail('')
-                  window.scrollTo(0, 0)
-                }}
-              >
-                Изменить
-              </button>
-              <button disabled={busy} className="primary" onClick={confirm}>
-                Подтвердить рассрочку
-              </button>
+              <Ui id="contract.revise">
+                <button
+                  disabled={busy}
+                  onClick={() => {
+                    setReview(undefined)
+                    fail('')
+                    scrollToTop?.()
+                  }}
+                >
+                  {tr('contract.revise')}
+                </button>
+              </Ui>
+              <Ui id="contract.create" data={review}>
+                <button disabled={busy} className="primary" onClick={confirm}>
+                  {tr('contract.create')}
+                </button>
+              </Ui>
             </div>
           </>
         )}
@@ -689,14 +733,14 @@ function Overview({
     <>
       <section className="card padded">
         <div className="line">
-          <h2>{p.customer}</h2>Рассрочка от {date(t.signed)}
+          <h2>{p.customer}</h2>{tr('contract.signed')} {date(t.signed)}
         </div>
         {t.items.map((v, i) => (
           <div className="sale-line" key={i}>
             <span>
               {v.name}
               <small>
-                {v.quantity} шт. × {money(v.sell)} · закупка по {money(v.buy)}
+                {v.quantity} {tr('contract.prices.pieces')} {money(v.sell)} {tr('contract.prices.cost')} {money(v.buy)}
               </small>
             </span>
             <b>{money(v.quantity * v.sell)}</b>
@@ -704,35 +748,35 @@ function Overview({
         ))}
         <div className="fields">
           <span>
-            <small>Закупка</small>
+            <small>{tr('contract.cost')}</small>
             {money(p.cost)}
           </span>
           <span>
-            <small>Наценка</small>
+            <small>{tr('contract.markup')}</small>
             {money(p.total - p.cost)}
           </span>
           <span>
-            <small>Цена рассрочки</small>
+            <small>{tr('contract.price')}</small>
             <b>{money(p.total)}</b>
           </span>
         </div>
-        <p>Поручители — {names.join(', ') || 'нет'}</p>
+        <p>{tr('contract.guarantor_list')} {names.join(', ') || tr('contract.none')}</p>
       </section>
       <section className="card padded">
         <div className="line">
-          <h2>График платежей</h2>
-          {t.months} мес.
+          <h2>{tr('schedule.title')}</h2>
+          {tr('contract.months', { count: t.months })}
         </div>
         {p.lines.map((l) => (
           <div className="sale-line" key={l.num}>
             <span>
-              {l.num ? '№ ' + l.num : 'Первоначальный взнос'} · {date(l.due)}
+              {l.num ? '№ ' + l.num : tr('contract.initial')} · {date(l.due)}
             </span>
             <b>{money(l.amount)}</b>
           </div>
         ))}
         <div className="sale-line">
-          <b>Итого</b>
+          <b>{tr('contract.total')}</b>
           <b>{money(p.total)}</b>
         </div>
       </section>
@@ -740,16 +784,21 @@ function Overview({
   )
 }
 const panels = [
-  ['Клиент', UserRound], ['Платежи', Wallet], ['Товары', Package], ['Поручители', ShieldCheck], ['Комментарии', MessageSquareText],
+  [ru['contract.tab.client'], UserRound, 'contract.tab.client'],
+  [ru['contract.tab.payments'], Wallet, 'contract.tab.payments'],
+  [ru['contract.tab.goods'], Package, 'contract.tab.goods'],
+  [ru['contract.tab.guarantors'], ShieldCheck, 'contract.tab.guarantors'],
+  [ru['contract.tab.comments'], MessageSquareText, 'contract.tab.comments'],
 ] as const
 
 function Details({ id, query }: { id: string; query: URLSearchParams }) {
   const { revision, reload, can, user, plugins, returnList } = useWorkspace()
+  const menu = useContextMenu('contract')
   const tabs = plugins.flatMap(p => p.layers ?? []).filter(l => l.tab)
     .sort((a, b) => a.order - b.order || a.route.localeCompare(b.route))
-  const [selected, setPanel] = useState(query.get('panel') === 'comments' ? 'Комментарии' : query.get('panel') === 'payments' ? 'Платежи' : 'Клиент')
+  const [selected, setPanel] = useState<string>(query.get('panel') === 'comments' ? ru['contract.tab.comments'] : query.get('panel') === 'payments' ? ru['contract.tab.payments'] : ru['contract.tab.client'])
   const custom = tabs.find(l => l.route === selected)
-  const panel = custom || panels.some(([label]) => label === selected) ? selected : 'Клиент'
+  const panel = custom || panels.some(([label]) => label === selected) ? selected : ru['contract.tab.client']
   const staff = useData<{items: {platform_user_id?: string; full_name: string}[]}>(
     can('employees.read') ? '/employees' : null, revision,
   )
@@ -758,7 +807,7 @@ function Details({ id, query }: { id: string; query: URLSearchParams }) {
   const { data: s, error } = useData<Contract>(path + '?limit=30' + (terminated ? '&filter=terminated' : ''), revision)
   const home = query.get('from') === 'overview'
   const returnTo = home ? '#overview' : returnList ? '#' + returnList : '#sales/list?' + query
-  const backLabel = home ? 'На главную' : returnList?.startsWith('clients/') ? 'К карточке клиента' : returnList === 'investors' ? 'К финансам' : 'К списку рассрочек'
+  const backLabel = home ? tr('contract.home') : returnList?.startsWith('clients/') ? tr('contract.back_client') : returnList === 'investors' ? tr('contract.finance') : tr('contract.back')
   const termination = useRef<HTMLDialogElement>(null)
   const [terminationError, setTerminationError] = useState('')
   async function terminate() {
@@ -792,7 +841,7 @@ function Details({ id, query }: { id: string; query: URLSearchParams }) {
       const advance = s.initial - s.initial_paid
       const isInitial = field(d, 'purpose') === 'initial'
       if (amount <= 0 || amount > (isInitial ? advance : s.balance - advance))
-        throw Error('Введите сумму больше нуля и не больше остатка по выбранному назначению')
+        throw Error(tr('payment.error.amount'))
       await api(path + '/payments', {
         is_initial: isInitial,
         extra: extraFields(d), amount, paid_on: field(d, 'paid_on'), method: field(d, 'method'), note: field(d, 'note'),
@@ -807,76 +856,83 @@ function Details({ id, query }: { id: string; query: URLSearchParams }) {
     }
   }
   const actor = (id: string) => staff.data?.items.find(e => e.platform_user_id === id)?.full_name
-    || (id === user.user_id ? 'Вы' : 'Сотрудник')
-  if (!s) return <><a className="back" href={returnTo}><ArrowLeft />{backLabel}</a><Wait error={error} /></>
+    || (id === user.user_id ? tr('contract.me') : tr('contract.employee'))
+  if (!s) return <><Ui id="contract.back"><a className="back" href={returnTo}><ArrowLeft />{backLabel}</a></Ui><Wait error={error} /></>
   const rows = scheduleRows(s, today())
+  const actions = menu(s, '№' + s.number + ' · ' + s.customer)
   const days = rows.find(row => row.days > 0)?.days ?? 0
-  const status = terminated ? 'Расторгнут' : !s.balance ? 'Закрыт' : s.overdue ? 'Просрочен' : 'Активный'
+  const status = terminated ? tr('contract.terminated') : !s.balance ? tr('contract.closed') : s.overdue ? tr('contract.overdue') : tr('contract.active')
   return (
     <Page route="contract" data={s}>
     <div className="deal">
-      <a className="back" href={returnTo}><ArrowLeft />{backLabel}</a>
+      <Ui id="contract.back"><a className="back" href={returnTo}><ArrowLeft />{backLabel}</a></Ui>
       <Title actions={<Page route="contract.actions" data={s}>{!terminated && <>
         <Favorite sale={s} updated={reload} />
         {can('sales.terminate') && (
-          <button className="danger" disabled={busy} onClick={() => {
-            setTerminationError('')
-            termination.current?.showModal()
-          }}>Расторгнуть договор</button>
+          <Ui id="contract.terminate" data={s}>
+            <button className="danger" disabled={busy} onClick={() => {
+              setTerminationError('')
+              termination.current?.showModal()
+            }}>{tr('contract.terminate')}</button>
+          </Ui>
         )}
-      </>}</Page>}>Договор №{s.number}</Title>
+      </>}{actions.button}</Page>}>{tr('contract.title')}{s.number}</Title>
       {!terminated && can('sales.terminate') && (
         <dialog ref={termination} key={id} className="termination" aria-labelledby="termination-title"
           aria-describedby="termination-effects" onCancel={e => { if (busy) e.preventDefault() }}>
           <div className="termination-heading">
             <FileX2 aria-hidden="true" />
             <div>
-              <h2 id="termination-title">Расторгнуть договор №{s.number}?</h2>
+              <h2 id="termination-title">{tr('contract.terminate.question', { number: s.number })}</h2>
               <small>{s.customer}</small>
             </div>
           </div>
           <div id="termination-effects">
-            {s.balance > 0 && <p>Долг в размере <strong>{money(s.balance)}</strong> будет исключён из расчётов.</p>}
-            <p>Все операции по договору останутся в кассе.</p>
-            <strong>Отменить расторжение нельзя.</strong>
+            {s.balance > 0 && <p>{tr('contract.terminate.amount')} <strong>{money(s.balance)}</strong> {tr('contract.terminate.effect')}</p>}
+            <p>{tr('contract.terminate.cash')}</p>
+            <strong>{tr('contract.terminate.warning')}</strong>
           </div>
           {terminationError && <p role="alert">{terminationError}</p>}
           <div className="termination-buttons">
-            <button type="button" disabled={busy} onClick={() => termination.current?.close()}>Назад</button>
-            <button className="danger" disabled={busy} onClick={terminate}>
-              {busy ? 'Расторгаем…' : 'Расторгнуть договор'}
-            </button>
+            <Ui id="contract.terminate.cancel"><button type="button" disabled={busy} onClick={() => termination.current?.close()}>{tr('contract.terminate.back')}</button></Ui>
+            <Ui id="contract.terminate.confirm" data={s}>
+              <button className="danger" disabled={busy} onClick={terminate}>
+                {busy ? tr('contract.terminate.pending') : tr('contract.terminate')}
+              </button>
+            </Ui>
           </div>
         </dialog>
       )}
       <Page route="contract.summary" data={s}>
-      <section className="card padded deal-summary">
+      <section className="card padded deal-summary" onContextMenu={actions.context}>
         <div className="line">
           <h2>{s.customer}</h2>
-          <small>Инвестор · {s.investor_name}</small>
+          <small>{tr('contract.investor_name', { name: s.investor_name })}</small>
           {Object.entries(s.stages ?? {}).map(([module, stage]) =>
             <span className="contract-stage" key={module} title={module}>{stage.label}</span>)}
           <span className={'contract-status' + (s.overdue ? ' late' : '')}>{status}</span>
         </div>
         <div className="deal-numbers">
-          <div><small>Дата договора</small>{date(s.signed)}</div>
-          <div><small>Срок</small>{s.months} мес.</div>
-          <div><small>Сумма</small>{money(s.total)}</div>
-          <div><small>Внесено авансом</small>{money(s.initial_paid)}
-            {s.initial_paid < s.initial && <small>План {money(s.initial)}</small>}</div>
-          {!terminated && <div><small>Остаток</small>{money(s.balance)}</div>}
-          {s.overdue > 0 && <div className="late"><small>Просрочка · {days} дн.</small>{money(s.overdue)}</div>}
+          <div><small>{tr('contract.date')}</small>{date(s.signed)}</div>
+          <div><small>{tr('contract.duration')}</small>{tr('contract.months', { count: s.months })}</div>
+          <div><small>{tr('contract.amount')}</small>{money(s.total)}</div>
+          <div><small>{tr('contract.paid_initial')}</small>{money(s.initial_paid)}
+            {s.initial_paid < s.initial && <small>{tr('contract.plan')} {money(s.initial)}</small>}</div>
+          {!terminated && <div><small>{tr('contract.balance')}</small>{money(s.balance)}</div>}
+          {s.overdue > 0 && <div className="late"><small>{tr('contract.days_late', { count: days })}</small>{money(s.overdue)}</div>}
         </div>
-        <small>Создан {new Date(s.created_at).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' })} МСК · Оформил — {actor(s.author)}</small>
-        {s.terminated_at && <p>Договор расторгнут {terminationDate(s.terminated_at)} · {actor(s.terminated_by!)}. Долг исключён из расчётов. Движения денег сохранены.</p>}
+        <small>{tr('contract.created', { date: new Date(s.created_at).toLocaleString(locale, { timeZone: 'Europe/Moscow' }), author: actor(s.author) })}</small>
+        {s.terminated_at && <p>{tr('contract.termination', { date: terminationDate(s.terminated_at), author: actor(s.terminated_by!) })}</p>}
       </section>
       </Page>
-      <div className="deal-tabs" role="group" aria-label="Разделы договора">
+      <div className="deal-tabs" role="group" aria-label={tr('contract.tabs')}>
         <Page route="contract.tabs" data={{ contract: s, panel, select: setPanel }}>
-          {panels.map(([label, Icon]) => (
-            <button key={label} aria-pressed={panel === label} onClick={() => setPanel(label)}>
-              <Icon />{label}
-            </button>
+          {panels.map(([label, Icon, tabId]) => (
+            <Ui key={tabId} id={tabId} data={{ contract: s, panel, select: setPanel }}>
+              <button aria-pressed={panel === label} onClick={() => setPanel(label)}>
+                <Icon />{tr(tabId)}
+              </button>
+            </Ui>
           ))}
           {tabs.map(({ route, tab }) => (
             <button key={route} aria-pressed={panel === route} onClick={() => setPanel(route)}>{tab}</button>
@@ -885,47 +941,49 @@ function Details({ id, query }: { id: string; query: URLSearchParams }) {
       </div>
       {custom && <Page route={custom.route} data={s} />}
       {issue && <p role="alert">{issue}</p>}
-      {panel === 'Клиент' && <>
+      {panel === ru['contract.tab.client'] && <>
         <ContractPerson id={s.person_id} name={s.customer} client locked={terminated} />
         <Related sale={s} />
       </>}
-      {panel === 'Поручители' && (s.guarantors.length
+      {panel === ru['contract.tab.guarantors'] && (s.guarantors.length
         ? s.guarantors.map(g => <ContractPerson key={g.person_id} id={g.person_id} name={g.name} />)
-        : <div className="card padded">Поручителей нет</div>)}
-      <div hidden={panel !== 'Комментарии'}>
+        : <div className="card padded">{tr('contract.no_guarantors')}</div>)}
+      <div hidden={panel !== ru['contract.tab.comments']}>
         <Comments subject="sales" id={s.id} />
       </div>
-      {panel === 'Товары' && <Page route="contract.goods" data={s}><Goods sale={s} /></Page>}
-      <div hidden={panel !== 'Платежи'}>
+      {panel === ru['contract.tab.goods'] && <Page route="contract.goods" data={s}><Goods sale={s} /></Page>}
+      <div hidden={panel !== ru['contract.tab.payments']}>
         <Page route="contract.payments" data={s}>
         <section className="card padded">
           <div className="line">
-            <h2>Платежи</h2>
-            <span>Аванс {money(s.initial_paid)} из {money(s.initial)}</span>
+            <h2>{ru['contract.tab.payments']}</h2>
+            <span>{tr('contract.advance')} {money(s.initial_paid)} {tr('contract.of')} {money(s.initial)}</span>
           </div>
           {!terminated && s.balance > 0 && can('sales.pay') && (
             <form onSubmit={pay}>
               <fieldset disabled={busy} className="deal-payment">
-                {s.initial > s.initial_paid && <label>Назначение
-                  <select name="purpose" key={key}>
-                    <option value="initial">Аванс · {money(s.initial - s.initial_paid)}</option>
-                    {s.balance > s.initial - s.initial_paid && <option value="regular">По графику</option>}
-                  </select>
+                {s.initial > s.initial_paid && <label>{tr('payment.field.purpose')}
+                  <Ui key={key} id="payment.field.purpose">
+                    <select name="purpose">
+                      <option value="initial">{tr('payment.initial')} {money(s.initial - s.initial_paid)}</option>
+                      {s.balance > s.initial - s.initial_paid && <option value="regular">{tr('payment.regular')}</option>}
+                    </select>
+                  </Ui>
                 </label>}
                 <Page route="payment.field.paid_on" data={s}>
-                  <label>Дата оплаты
+                  <label>{tr('payment.field.paid_on')}
                     <DateInput name="paid_on" required min={s.signed} defaultValue={today()} />
                   </label>
                 </Page>
                 <Page route="payment.field.amount" data={s}>
-                  <label>Сумма, ₽<RublesInput name="amount" placeholder="0,00" /></label>
+                  <label>{tr('payment.field.amount')}<RublesInput name="amount" placeholder="0,00" /></label>
                 </Page>
                 <Page route="payment.field.method" data={s}><PaymentMethod key={key} sale={s} /></Page>
                 <Page route="payment.fields" data={s} />
                 <Page route="payment.field.note" data={s}>
-                  <label>Заметка<input name="note" maxLength={1000} placeholder="Необязательно" /></label>
+                  <label>{tr('payment.field.note')}<input name="note" maxLength={1000} placeholder={tr('payment.optional')} /></label>
                 </Page>
-                <button className="primary">Зарегистрировать оплату</button>
+                <Ui id="payment.submit" data={s}><button className="primary">{tr('payment.submit')}</button></Ui>
               </fieldset>
             </form>
           )}

@@ -1,58 +1,67 @@
+import { useContextMenu } from './useContextMenu'
+import { tr } from './terms'
 import { usePagedApi, type ListPage } from './InfiniteList'
 import { RefreshCw, Blocks, Settings2, UsersRound } from 'lucide-react'
 import { useWorkspace, type Staff } from './model'
-import { Page, Title, Wait, Empty, Status } from './Parts'
+import { Ui, Page, Title, Wait, Empty, Status } from './Parts'
 
 export function Employees() {
+  const menu = useContextMenu('employee')
   const { revision, can, open } = useWorkspace()
   const { data, more } = usePagedApi<ListPage<Staff>>('/employees', revision)
   return (
     <>
-      <Title>Сотрудники</Title>
+      <Title>{tr('staff.title')}</Title>
       {data ? (
         <Page route="employees" data={data}>
           <section className="card staff">
             {data.items.length > 0 && (
-              <table aria-label="Список сотрудников">
-                <thead>
-                  <tr>
-                    <th>Сотрудник</th>
-                    <th>Отдел</th>
-                    <th>Роли</th>
-                    <th>Доступ</th>
-                    <th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.items.map((x) => (
-                    <tr key={x.membership_id}>
-                      <td className="strong">
-                        {x.full_name}
-                        <small>{x.position}</small>
-                      </td>
-                      <td data-label="Отдел">{x.department || '—'}</td>
-                      <td data-label="Роли">{x.roles?.join(', ') || '—'}</td>
-                      <td data-label="Доступ">
-                        <Status value={x.active ? 'Активен' : 'Заблокирован'} />
-                      </td>
-                      <td>
-                        {can('employees.manage') && (
-                          <button
-                            onClick={() => open({ kind: 'staff', employee: x })}
-                          >
-                            {x.active ? 'Заблокировать' : 'Разблокировать'}
-                          </button>
-                        )}
-                      </td>
+              <Ui id="employees.table">
+                <table aria-label={tr('staff.table')}>
+                  <thead>
+                    <tr>
+                      <th>{tr('staff.employee')}</th>
+                      <th>{tr('staff.department')}</th>
+                      <th>{tr('staff.roles')}</th>
+                      <th>{tr('staff.access')}</th>
+                      <th />
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {data.items.map((x) => {
+                      const actions = menu(x, x.full_name)
+                      return <tr key={x.membership_id} onContextMenu={actions.context}>
+                        <td className="strong">
+                          {x.full_name}
+                          <small>{x.position}</small>
+                        </td>
+                        <td data-label={tr('staff.department')}>{x.department || '—'}</td>
+                        <td data-label={tr('staff.roles')}>{x.roles?.join(', ') || '—'}</td>
+                        <td data-label={tr('staff.access')}>
+                          <Status active={x.active} value={x.active ? tr('staff.active') : tr('staff.blocked')} />
+                        </td>
+                        <td>
+                          {can('employees.manage') && (
+                            <Ui id="employee.access" data={x}>
+                              <button
+                                onClick={() => open({ kind: 'staff', employee: x })}
+                              >
+                                {x.active ? tr('staff.block') : tr('staff.unblock')}
+                              </button>
+                            </Ui>
+                          )}
+                          {actions.button}
+                        </td>
+                      </tr>
+                    })}
+                  </tbody>
+                </table>
+              </Ui>
             )}
             {!data.items.length && (
               <Empty>
                 <UsersRound />
-                <h2>Сотрудников пока нет</h2>
+                <h2>{tr('staff.empty')}</h2>
               </Empty>
             )}
             {more}
@@ -70,13 +79,15 @@ export function Plugins({ error }: { error?: string }) {
     <>
       <Title
         actions={
-          <button onClick={refreshPlugins}>
-            <RefreshCw />
-            Обновить
-          </button>
+          <Ui id="plugins.refresh">
+            <button onClick={refreshPlugins}>
+              <RefreshCw />
+              {tr('plugins.refresh')}
+            </button>
+          </Ui>
         }
       >
-        Расширения
+        {tr('plugins.title')}
       </Title>
       {error && <Wait error={error} />}
       {plugins.map((p) => (
@@ -90,13 +101,15 @@ export function Plugins({ error }: { error?: string }) {
               <span
                 className={'status ' + (p.plugin.enabled ? 'active' : 'closed')}
               >
-                {p.plugin.enabled ? 'Включено' : 'Отключено'}
+                {p.plugin.enabled ? tr('plugins.enabled') : tr('plugins.disabled')}
               </span>
               {can('extensions.manage') && (
-                <button onClick={() => open({ kind: 'plugin', plugin: p })}>
-                  <Settings2 />
-                  Настроить
-                </button>
+                <Ui id="plugins.configure">
+                  <button onClick={() => open({ kind: 'plugin', plugin: p })}>
+                    <Settings2 />
+                    {tr('plugins.configure')}
+                  </button>
+                </Ui>
               )}
             </div>
           </div>
@@ -104,19 +117,19 @@ export function Plugins({ error }: { error?: string }) {
           {p.plugin.hooks?.map((h) => (
             <p key={h.point}>
               <small>
-                {h.point} · порядок {h.order}
+                {h.point} {tr('plugins.order')} {h.order}
               </small>
             </p>
           ))}
           {p.layers?.map((l) => (
-            <small key={l.route + l.mode}>
-              Страница «{l.route}» ·{' '}
+            <small key={l.route + l.mode + (l.entry ?? '')}>
+              {tr('plugins.page')}{l.route}» ·{' '}
               {
                 {
-                  replace: 'полная замена',
-                  before: 'перед содержимым',
-                  after: 'после содержимого',
-                  wrap: 'обёртка',
+                  replace: tr('plugins.replace'),
+                  before: tr('plugins.before'),
+                  after: tr('plugins.after'),
+                  wrap: tr('plugins.wrap'),
                 }[l.mode]
               }
             </small>
@@ -127,7 +140,7 @@ export function Plugins({ error }: { error?: string }) {
         <section className="card">
           <Empty>
             <Blocks />
-            <h2>Нет доступных расширений</h2>
+            <h2>{tr('plugins.empty')}</h2>
           </Empty>
         </section>
       )}

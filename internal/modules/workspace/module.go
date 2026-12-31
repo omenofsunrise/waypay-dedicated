@@ -32,7 +32,9 @@ func New(packages []extensions.Package) sdk.Module {
 	}
 	return m
 }
-func (m *module) Manifest() sdk.Manifest { return sdk.Manifest{Name: "workspace", Version: "1.0.0"} }
+func (m *module) Manifest() sdk.Manifest {
+	return sdk.Manifest{Name: "workspace", Version: "1.0.0", Permissions: []sdk.Permission{{Key: notifyPermission, Description: "Отправка уведомлений сотрудникам и ролям"}}}
+}
 func (m *module) Register(c *sdk.Context) error {
 	m.db = c.DB
 	m.authorize = c.Authorize
@@ -56,10 +58,15 @@ func (m *module) Register(c *sdk.Context) error {
  module text NOT NULL, rule text NOT NULL, trigger_key text NOT NULL,
  started_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  PRIMARY KEY(module,rule,trigger_key)
- );`}); err != nil {
+ );`}, sdk.Migration{Version: 4, Name: "personal_dashboards", UpSQL: dashboardSchema}, sdk.Migration{Version: 5, Name: "notifications", UpSQL: notificationSchema}); err != nil {
 		return err
 	}
 	for _, route := range []sdk.Route{
+		{Method: "GET", Path: "/workspace/notifications", Handler: m.inbox},
+		{Method: "PUT", Path: "/workspace/notifications/read", Handler: m.inbox},
+		{Method: "POST", Path: "/workspace/plugins/{id}/{sha}/notifications", Handler: m.notify},
+		{Method: "GET", Path: "/workspace/dashboard", Handler: m.dashboard},
+		{Method: "PUT", Path: "/workspace/dashboard", Handler: m.dashboard},
 		{Method: "GET", Path: "/workspace/plugins", Handler: m.list},
 		{Method: "GET", Path: "/workspace/plugins/{id}/{sha}", Handler: m.load},
 		{Method: "POST", Path: "/workspace/plugins/{id}/{sha}/rpc/{method}", Handler: m.load},

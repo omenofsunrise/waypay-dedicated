@@ -167,7 +167,7 @@
 }
 .markup-unit button[aria-pressed=true] {
   background: var(--accent);
-  color: white;
+  color: var(--on-accent);
 }
 .sales .sale-terms {
   align-items: start;
@@ -200,7 +200,7 @@
   height: 40px;
   flex: none;
   border: 1px solid var(--line);
-  background: white;
+  background: var(--surface);
   border-radius: 12px;
   color: var(--deep);
 }
@@ -375,7 +375,7 @@
   border: 1px solid var(--line);
   border-radius: 12px;
   padding-right: 4px;
-  background: white;
+  background: var(--surface);
 }
 .person-result:focus-within, .person-result:hover { border-color: var(--accent); }
 .person-result button.person-pick, button.person-info {
@@ -410,7 +410,7 @@ dialog.person-preview {
   align-items: center;
   gap: 14px;
   padding: 22px var(--inset) 16px;
-  background: linear-gradient(110deg, #eff9f9, #fff);
+  background: linear-gradient(110deg, var(--hover), var(--surface));
 }
 .preview-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 .preview-heading h2 { font-size: 21px; max-height: 16dvh; overflow: auto; }
@@ -468,7 +468,7 @@ dialog.person-preview {
 .person-details .client-contract + .client-contract { margin-top: 8px; }
 .person-details .client-contract .line { justify-content: space-between; gap: 6px; }
 .person-details .client-contract:hover b { color: inherit; }
-.sale-late { color: #b42318; font-size: 14px; }
+.sale-late { color: var(--danger); font-size: 14px; }
 @media (max-width: 540px) {
   .person-preview > header { gap: 10px; padding-block: 14px; }
   .person-preview > footer button { flex: 1 1 auto; padding-inline: 8px; }
@@ -522,8 +522,8 @@ dialog.person-preview {
   padding-right: 4px;
 }
 .sale-party > .person-card, .selected-guarantor {
-  border: 1px solid #cfe5e6;
-  background: #f5fbfb;
+  border: 1px solid var(--edge);
+  background: var(--hover);
   border-radius: 12px;
 }
 button.person-card {
@@ -541,4 +541,4 @@ button.person-card {
 .person-card .person-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .person-card .person-summary small { flex-basis: 100%; margin: 0; }
 .person-card .status { font-size: 12px; padding: 3px 8px; }
-.selected-guarantor .party-remove:hover:enabled { color: #b42318; background: #fff1f0; }
+.selected-guarantor .party-remove:hover:enabled { color: var(--danger); background: var(--danger-soft); }

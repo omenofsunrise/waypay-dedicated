@@ -1,3 +1,5 @@
+import { tr } from './terms'
+import { Ui } from './Parts'
 import { displayDate, validateDate } from './date-input'
 import { RotateCcw } from 'lucide-react'
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react'
@@ -94,7 +96,7 @@ export function useDraftForm<T>(
   }
 
   function discard() {
-    if (window.confirm('Удалить этот черновик и очистить форму?') && clear()) reset()
+    if (window.confirm(tr('draft.confirm')) && clear()) reset()
   }
 
   return {
@@ -111,18 +113,20 @@ export function useDraftForm<T>(
     notice: (
       <div className="line draft-notice">
         {notifyRestore && status === 'restored' && (
-          <div className="draft-toast" role="status">Черновик восстановлен</div>
+          <div className="draft-toast" role="status">{tr('draft.restored')}</div>
         )}
         {status === 'error' && (
           <small role="alert">
-            Не удалось прочитать или сохранить черновик. Проверьте хранилище браузера.
+            {tr('draft.error')}
           </small>
         )}
-        <button type="button" disabled={busy || status === 'empty'} onClick={discard}
-          aria-label="Сбросить заполненное" title="Сбросить заполненное">
-          <RotateCcw size={16} />
-          <span>Сбросить заполненное</span>
-        </button>
+        <Ui id="draft.clear">
+          <button type="button" disabled={busy || status === 'empty'} onClick={discard}
+            aria-label={tr('draft.clear')} title={tr('draft.clear')}>
+            <RotateCcw size={16} />
+            <span>{tr('draft.clear')}</span>
+          </button>
+        </Ui>
       </div>
     ),
   }

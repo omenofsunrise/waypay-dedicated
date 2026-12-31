@@ -1,21 +1,35 @@
+html:has(.workspace-shell), body:has(.workspace-shell) {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
 .workspace-shell {
-  --rail: clamp(204px, 17vw, 248px);
+  --rail: clamp(218px, 17vw, 248px);
   --bar-height: 68px;
-  width: 100%;
-  max-width: 100dvw;
+  position: fixed;
+  inset: 0;
   display: grid;
   grid-template-columns: var(--rail) minmax(0, 1fr);
-  grid-template-rows: auto 1fr;
-  min-height: 100dvh;
+  grid-template-rows: auto minmax(0, 1fr);
+  overflow: clip;
 }
+.workspace-content {
+  grid-area: 2 / 2;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: none;
+  scrollbar-gutter: stable;
+}
+body:has(dialog[open]) .workspace-content { overflow: hidden; }
 .workspace-header, .workspace-tools, .workspace-menu a, .workspace-tools a {
   display: flex;
   align-items: center;
 }
 .workspace-header {
   grid-column: 1 / -1;
+  z-index: 12;
   min-width: 0;
-  background: white;
+  background: var(--surface);
   border-bottom: 1px solid var(--line);
   padding: 8px 24px;
   min-height: var(--bar-height);
@@ -26,8 +40,11 @@
   min-width: 0;
   gap: 8px;
   padding: 4px;
-  overflow-x: auto;
+  max-height: 40dvh;
+  overflow: auto;
+  overscroll-behavior: none;
 }
+.workspace-tools > *, .workspace-header > .brand { flex: none; }
 .workspace-header button, .workspace-tools a, .workspace-drawer .line button {
   min-width: 44px;
   min-height: 44px;
@@ -48,13 +65,17 @@
   font-weight: 700;
 }
 .workspace-rail {
-  background: white;
+  grid-area: 2 / 1;
+  min-height: 0;
+  min-width: 0;
+  z-index: 11;
+  background: var(--surface);
   border-right: 1px solid var(--line);
 }
 .workspace-rail .workspace-menu {
-  position: sticky;
-  top: 0;
-  max-height: 100dvh;
+  height: 100%;
+  overscroll-behavior: none;
+  scrollbar-gutter: stable;
   padding: 24px 12px;
 }
 .workspace-menu {
@@ -62,18 +83,19 @@
   flex-direction: column;
   gap: 6px;
   overflow-y: auto;
-  background: white;
+  background: var(--surface);
   padding: 6px;
   overflow-wrap: anywhere;
 }
 .workspace-menu > * { flex: none; }
 .workspace-menu a {
   min-height: 48px;
-  padding: 11px 14px;
+  position: relative;
+  padding: 11px 28px 11px 14px;
   gap: 12px;
   font-size: 15px;
   font-weight: 700;
-  color: #485568;
+  color: var(--text);
   border-radius: 12px;
 }
 .workspace-menu a:hover, .workspace-tools a:hover { background: var(--paper); color: var(--ink); }
@@ -83,7 +105,8 @@
 }
 .workspace-menu a[aria-current]::after {
   content: '';
-  margin-left: auto;
+  position: absolute;
+  right: 14px;
   width: 6px;
   height: 6px;
   flex: none;
@@ -91,16 +114,21 @@
   border-radius: 50%;
 }
 .workspace-menu a[href^="#module/"]:not(a[href^="#module/"] + a) { margin-top: 16px; }
-.workspace-shell > main {
+.workspace-content > main {
   min-width: 0;
   width: auto;
   margin-inline: var(--gutter);
 }
 @media (min-width: 1101px) {
-  .workspace-shell > main { --gutter: clamp(22px, 2.4vw, 46px); }
+  .workspace-content > main { --gutter: clamp(22px, 2.4vw, 46px); }
+}
+@media (min-width: 1101px) and (max-width: 1399px) {
+  .workspace-rail .workspace-menu { padding-inline: 8px; }
+  .workspace-rail .workspace-menu a { gap: 8px; padding-inline: 10px 20px; }
+  .workspace-rail .workspace-menu a[aria-current]::after { right: 8px; }
 }
 @media (max-width: 1100px) {
-  .workspace-shell { display: block; }
+  .workspace-shell { --rail: 0px; --bar-height: 60px; }
   .workspace-header { padding: 5px 12px; min-height: 60px; gap: 6px; }
   .workspace-header .brand { font-size: 22px; gap: 7px; }
   .workspace-header .brand img { width: 30px; height: 30px; }
@@ -113,6 +141,7 @@ dialog.workspace-drawer {
   max-width: none;
   max-height: none;
   height: 100dvh;
+  overscroll-behavior: none;
   border-radius: 0 20px 20px 0;
 }
 .workspace-drawer::backdrop { background: #101c2c75; backdrop-filter: blur(3px); }
@@ -122,4 +151,13 @@ dialog.workspace-drawer {
   .workspace-header { padding-inline: 5px; }
   .workspace-role, .workspace-tools a[href="#settings"] span { display: none; }
   .workspace-tools { gap: 2px; }
+}
+.workspace-menu .extension-action button {
+  min-height: 48px;
+  justify-content: flex-start;
+  text-align: left;
+  border: 0;
+  gap: 12px;
+  padding: 11px 14px;
+  border-radius: 12px;
 }

@@ -1,8 +1,9 @@
+import { tr } from './terms'
 import { useState, type FormEvent } from 'react'
 import { Cake, Home, IdCard, Mail, Phone, Plus } from 'lucide-react'
 import { api, date, field, message, useData } from './api'
 import { useWorkspace, type List } from './model'
-import { Wait } from './Parts'
+import { Ui, Wait } from './Parts'
 import type { Doc, Person } from './Clients'
 import { formatPhone, editPhone, phonePattern } from './client-input'
 
@@ -33,19 +34,23 @@ function AddContact({ person: p, done }: { person: Person; done: () => void }) {
   }
   return (
     <form onSubmit={save}>
-      <label>Тип контакта
-        <select value={kind} onChange={e => { change(e.target.value); setValue('') }}>
-          <option value="phone">Телефон</option><option value="email">Почта</option>
-        </select>
+      <label>{tr('contact.kind')}
+        <Ui id="contract.contact.kind">
+          <select value={kind} onChange={e => { change(e.target.value); setValue('') }}>
+            <option value="phone">{tr('contact.phone')}</option><option value="email">{tr('contact.mail')}</option>
+          </select>
+        </Ui>
       </label>
-      <label>{kind === 'phone' ? 'Номер телефона' : 'Электронная почта'}
-        <input required name="contact" type={kind === 'phone' ? 'tel' : 'email'}
-          pattern={kind === 'phone' ? phonePattern : undefined} value={value}
-          onChange={e => setValue(kind === 'phone' ? editPhone(e.currentTarget, value) : e.target.value)} />
+      <label>{kind === 'phone' ? tr('contact.number') : tr('contact.email')}
+        <Ui id="contract.contact.value">
+          <input required name="contact" type={kind === 'phone' ? 'tel' : 'email'}
+            pattern={kind === 'phone' ? phonePattern : undefined} value={value}
+            onChange={e => setValue(kind === 'phone' ? editPhone(e.currentTarget, value) : e.target.value)} />
+        </Ui>
       </label>
       {error && <span role="alert">{error}</span>}
-      <div className="line"><button type="button" onClick={done}>Отмена</button>
-        <button className="primary" disabled={busy}>Сохранить</button></div>
+      <div className="line"><Ui id="contract.contact.cancel"><button type="button" onClick={done}>{tr('contact.cancel')}</button></Ui>
+        <Ui id="contract.contact.save"><button className="primary" disabled={busy}>{tr('contact.save')}</button></Ui></div>
     </form>
   )
 }
@@ -58,7 +63,7 @@ export function ContractPerson({ id, name, client = false, locked = false }: {
   const path = '/people/' + id
   const { data: p, error } = useData<Person>(can('people.read') ? path : null, revision)
   const docs = useData<List<Doc>>(can('people.read') && can('documents.read') ? path + '/documents' : null, revision)
-  if (!can('people.read')) return <section className="card padded"><h2>{name}</h2><small>Нет доступа к личным данным</small></section>
+  if (!can('people.read')) return <section className="card padded"><h2>{name}</h2><small>{tr('contact.denied')}</small></section>
   if (!p) return <Wait error={error} />
   const documents = docs.data?.items.filter(d => !d.archived)
   return (
@@ -66,22 +71,22 @@ export function ContractPerson({ id, name, client = false, locked = false }: {
       <section className="card padded">
         <div className="line">
           <h2>{p.full_name}</h2>
-          {client && <a href={'#clients/' + p.id}>Карточка клиента</a>}
+          {client && <Ui id="contract.open_client"><a href={'#clients/' + p.id}>{tr('contact.client')}</a></Ui>}
         </div>
-        {p.client === 'blacklisted' && <span className="status blacklisted">В чёрном списке</span>}
-        {name !== p.full_name && <small>В договоре — {name}</small>}
-        <div className="deal-fact"><Cake /><span><small>Дата рождения</small>{date(p.birth_date)}</span></div>
-        <div className="deal-fact"><Home /><span><small>Место проживания</small>{p.actual_address || '—'}</span></div>
-        <div className="deal-fact"><Home /><span><small>Адрес регистрации</small>{p.registration_address || '—'}</span></div>
+        {p.client === 'blacklisted' && <span className="status blacklisted">{tr('client.blacklisted')}</span>}
+        {name !== p.full_name && <small>{tr('contact.original_name')} {name}</small>}
+        <div className="deal-fact"><Cake /><span><small>{tr('contact.birth_date')}</small>{date(p.birth_date)}</span></div>
+        <div className="deal-fact"><Home /><span><small>{tr('contact.actual_address')}</small>{p.actual_address || '—'}</span></div>
+        <div className="deal-fact"><Home /><span><small>{tr('contact.registration_address')}</small>{p.registration_address || '—'}</span></div>
         {docs.error && <span role="alert">{docs.error}</span>}
         {documents?.map(d => (
           <div className="deal-fact" key={d.id}><IdCard /><span><small>{d.kind}</small>{d.series} {d.number}</span></div>
         ))}
-        {documents?.length === 0 && <small>Документы не добавлены</small>}
+        {documents?.length === 0 && <small>{tr('contact.no_documents')}</small>}
       </section>
       <section className="card padded">
-        <h2>Контакты</h2>
-        {!p.contacts.length && <small>Контактов пока нет</small>}
+        <h2>{tr('contact.title')}</h2>
+        {!p.contacts.length && <small>{tr('contact.empty')}</small>}
         {p.contacts.map(c => (
           <div className="deal-fact" key={c.kind + c.value}>
             {c.kind === 'phone' ? <Phone /> : <Mail />}
@@ -92,7 +97,7 @@ export function ContractPerson({ id, name, client = false, locked = false }: {
         ))}
         {client && !locked && can('people.manage') && (adding
           ? <AddContact person={p} done={() => add(false)} />
-          : <button onClick={() => add(true)}><Plus />Добавить контакт</button>)}
+          : <Ui id="contract.contact.add"><button onClick={() => add(true)}><Plus />{tr('contact.add')}</button></Ui>)}
       </section>
     </div>
   )

@@ -1,3 +1,4 @@
+import { tr } from './terms'
 import { useRef } from 'react'
 import { editName, namePattern } from './client-input'
 
@@ -25,7 +26,7 @@ export function NameInput({ name, suffix, after = 'phone', value }: Props) {
       required={name !== 'middle_name'}
       autoCapitalize="words"
       pattern={namePattern}
-      title="Пробел — следующее поле. Shift + пробел — пробел внутри ФИО."
+      title={tr('person.space_hint')}
       onKeyDown={event => {
         keepSpace.current = event.shiftKey || event.altKey || event.ctrlKey || event.metaKey
         if (event.key !== ' ' || keepSpace.current || event.nativeEvent.isComposing) return

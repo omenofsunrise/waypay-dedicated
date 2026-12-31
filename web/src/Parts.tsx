@@ -1,10 +1,13 @@
+import { configureButton } from './actions'
+import { tr } from './terms'
+import { elements, type ElementId } from './elements'
 import { Plus } from 'lucide-react'
 import { Component, type ReactNode } from 'react'
 import { api, date, money } from './api'
 import { useWorkspace, type Action } from './model'
 import type { Loaded, Layer, Slot, WidgetProps } from './plugins'
 
-class Boundary extends Component<
+export class Boundary extends Component<
   { children: ReactNode; fallback?: ReactNode },
   { failed: boolean }
 > {
@@ -15,7 +18,7 @@ class Boundary extends Component<
   render() {
     return this.state.failed ? (
       <>
-        <p role="alert">Ошибка компонента расширения</p>
+        <p role="alert">{tr('ui.extension_error')}</p>
         {this.props.fallback}
       </>
     ) : (
@@ -43,6 +46,17 @@ export function Slots({
     ) : null
   })
 }
+// Do not introduce DOM wrappers or mount a layer tree for an unused point.
+export function Ui({ id, data, children }: {
+  id: ElementId
+  data?: unknown
+  children: ReactNode
+}) {
+  const workspace = useWorkspace()
+  if (!workspace?.plugins.some(plugin => plugin.layers?.some(layer => layer.route === id))) return children
+  return <Page route={id} data={data}>{children}</Page>
+}
+
 export function Page({
   route,
   data,
@@ -66,8 +80,8 @@ export function Page({
     .sort(
       (a, b) => a.order - b.order || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
     )
-  const forMode = (mode: Layer['mode']) => layers.filter((l) => l.mode === mode)
-  const props = { data, route, api, money, date, reload, open, can }
+  const forMode = (mode: Layer['mode']) => layers.filter((l) => !l.patch && l.mode === mode)
+  const props = { data, route, element: elements.get(route), api, money, date, reload, open, can }
   function render(
     { render: View, key }: (typeof layers)[number],
     nested?: ReactNode,
@@ -79,11 +93,12 @@ export function Page({
       </Boundary>
     )
   }
+  const control = configureButton(children, layers.flatMap(l => l.patch ? [l.patch] : []), data, can, route)
   const replacements = forMode('replace')
   const base =
     replacements.length === 1
-      ? render(replacements[0]!, undefined, children)
-      : children
+      ? render(replacements[0]!, undefined, control)
+      : control
   const wrapped = forMode('wrap').reduceRight<ReactNode>(
     (body, l) => render(l, body, body),
     base,
@@ -92,8 +107,7 @@ export function Page({
     <>
       {replacements.length > 1 && (
         <p role="alert">
-          Конфликт замен страницы ({replacements.map((l) => l.id).join(', ')}).
-          Открыта стандартная версия.
+          {tr('ui.conflict', { plugins: replacements.map(l => l.id).join(', ') })}
         </p>
       )}
       {forMode('before').map((l) => render(l))}
@@ -139,14 +153,14 @@ export function Wait({ error }: { error?: string }) {
   return error ? (
     <p role="alert">{error}</p>
   ) : (
-    <div className="empty">Загрузка…</div>
+    <div className="empty">{tr('ui.loading')}</div>
   )
 }
-export function Status({ value }: { value: string }) {
-  return <span className={'status ' + value}>{value}</span>
+export function Status({ value, active }: { value: string; active: boolean }) {
+  return <span className={'status ' + (active ? 'active' : 'blacklisted')}>{value}</span>
 }
 export function Empty({
-  children = 'Записей пока нет',
+  children = tr('ui.empty'),
 }: {
   children?: ReactNode
 }) {

@@ -1,10 +1,12 @@
+import { useContextMenu } from './useContextMenu'
+import { tr } from './terms'
 import { useSavedSearch } from './useSavedSearch'
 import { usePagedApi, type ListPage } from './InfiniteList'
 import { useState } from 'react'
 import { ArrowLeft, CalendarDays, ChevronRight, Plus, Search, Star } from 'lucide-react'
 import { api, date, terminationDate, message, money, useData } from './api'
 import { useWorkspace } from './model'
-import { Title, Page } from './Parts'
+import { Ui, Title, Page } from './Parts'
 import './contracts.css'
 
 export type Summary = {
@@ -30,14 +32,14 @@ export type Summary = {
   created_at: string
 }
 
-const tabs = [
-  ['all', 'Все'], ['mine', 'Свои'], ['overdue', 'Просрочка'],
-  ['archive', 'В архиве'], ['terminated', 'Расторгнутые'],
+const tabs = () => [
+  ['all', tr('sales.tab.all')], ['mine', tr('sales.tab.mine')], ['overdue', tr('sales.tab.overdue')],
+  ['archive', tr('sales.tab.archive')], ['terminated', tr('sales.tab.terminated')],
 ] as const
 
 export function Favorite({ sale, updated }: { sale: Summary; updated: () => void }) {
   const [busy, setBusy] = useState(false)
-  const label = sale.favorite ? 'Убрать из избранного' : 'Добавить в избранное'
+  const label = sale.favorite ? tr('sales.unfavorite') : tr('sales.favorite')
   async function toggle() {
     setBusy(true)
     try {
@@ -50,21 +52,25 @@ export function Favorite({ sale, updated }: { sale: Summary; updated: () => void
     }
   }
   return (
-    <button className="contract-star" disabled={busy} onClick={toggle}
-      aria-label={label} aria-pressed={sale.favorite} title={label + ' для всех сотрудников'}>
-      <Star fill={sale.favorite ? 'currentColor' : 'none'} />
-    </button>
+    <Ui id="contract.favorite" data={sale}>
+      <button className="contract-star" disabled={busy} onClick={toggle}
+        aria-label={label} aria-pressed={sale.favorite} title={label + (" " + tr('sales.favorite_hint'))}>
+        <Star fill={sale.favorite ? 'currentColor' : 'none'} />
+      </button>
+    </Ui>
   )
 }
 
 function Card({ sale: s, href, updated }: { sale: Summary; href: string; updated: () => void }) {
-  const status = s.terminated_at ? 'Расторгнут' : !s.balance ? 'Закрыт' : s.overdue ? 'Просрочка' : 'Активный'
+  const menu = useContextMenu('contract')
+  const actions = menu(s, '№' + s.number + ' · ' + s.customer)
+  const status = s.terminated_at ? tr('contract.terminated') : !s.balance ? tr('contract.closed') : s.overdue ? tr('contract.overdue') : tr('contract.active')
   const metrics = [
-    ['Стоимость', s.cost], ['Аванс', s.initial_paid], ['Начислено', s.total - s.initial],
-    ['Уплачено', Math.max(0, s.paid - s.initial_paid)],
+    [tr('sales.cost'), s.cost], [tr('sales.initial'), s.initial_paid], [tr('sales.accrued'), s.total - s.initial],
+    [tr('sales.paid'), Math.max(0, s.paid - s.initial_paid)],
   ] as const
   return (
-    <article className="card contract-card" data-status={status}>
+    <article onContextMenu={actions.context} className="card contract-card" data-status={s.terminated_at ? 'terminated' : !s.balance ? 'closed' : s.overdue ? 'overdue' : 'active'}>
       <div className="contract-info">
         <div className="contract-heading">
           <a href={href}>{s.customer}</a>
@@ -73,22 +79,23 @@ function Card({ sale: s, href, updated }: { sale: Summary; href: string; updated
           {Object.entries(s.stages ?? {}).map(([module, stage]) =>
             <span className="contract-stage" key={module} title={module}>{stage.label}</span>)}
           <Page route="contract.card.actions" data={s} />
+          {actions.button}
         </div>
         <div className="contract-meta">
           <span>№{s.number}</span>
           <span><CalendarDays />{date(s.signed)}</span>
           <span>{s.goods}</span>
-          <span>Инвестор · {s.investor_name}</span>
+          <span>{tr('sales.investor')} {s.investor_name}</span>
         </div>
         {s.terminated_at ? (
-          <small>Расторгнут {terminationDate(s.terminated_at)} · Исключён из расчётов</small>
+          <small>{tr('contract.terminated')} {terminationDate(s.terminated_at)} {tr('sales.excluded')}</small>
         ) : (
           <dl>
-            {metrics.map(([label, amount]) => (
-              <div key={label}>
+            {metrics.map(([label, amount], index) => (
+              <div key={index}>
                 <dt>{label}</dt>
                 <dd>{money(amount)}</dd>
-                {label === 'Аванс' && s.initial_paid < s.initial && <small>Не внесено {money(s.initial - s.initial_paid)}</small>}
+                {index === 1 && s.initial_paid < s.initial && <small>{tr('sales.unpaid')} {money(s.initial - s.initial_paid)}</small>}
               </div>
             ))}
           </dl>
@@ -96,12 +103,12 @@ function Card({ sale: s, href, updated }: { sale: Summary; href: string; updated
       </div>
       {!s.terminated_at && (
         <div className="contract-balance">
-          <span>Остаток</span>
+          <span>{tr('sales.balance')}</span>
           <strong>{money(s.balance)}</strong>
           <div className="contract-progress" aria-hidden="true">
             <div style={{ width: (s.total ? 100 * s.paid / s.total : 100) + '%' }} />
           </div>
-          <span className={s.overdue ? 'arrears' : ''}>Долг <b>{money(s.overdue)}</b></span>
+          <span className={s.overdue ? 'arrears' : ''}>{tr('sales.debt')} <b>{money(s.overdue)}</b></span>
         </div>
       )}
       <ChevronRight className="contract-arrow" />
@@ -112,7 +119,7 @@ function Card({ sale: s, href, updated }: { sale: Summary; href: string; updated
 export function Register({ query, create }: { query: URLSearchParams; create: boolean }) {
   const { revision, reload } = useWorkspace()
   const client = query.get('client') || ''
-  const filter = tabs.find(([key]) => key === query.get('filter'))?.[0] ?? 'all'
+  const filter = tabs().find(([key]) => key === query.get('filter'))?.[0] ?? 'all'
   const favorite = filter !== 'terminated' && query.get('favorite') === 'true'
   const [search, setSearch] = useSavedSearch('sales:' + client, query.get('search'))
   const stage = query.get('stage') || ''
@@ -128,41 +135,51 @@ export function Register({ query, create }: { query: URLSearchParams; create: bo
   const { data, more } = usePagedApi<ListPage<Summary>>('/sales?' + params, revision)
   return (
     <>
-      {client && <a className="back" href="#sales"><ArrowLeft />Все рассрочки</a>}
-      <Title actions={create && <a className="primary" href="#sales/new"><Plus />Новая рассрочка</a>}>
-        {client ? 'Рассрочки клиента' : 'Рассрочки'}
+      {client && <Ui id="sales.back"><a className="back" href="#sales"><ArrowLeft />{tr('sales.back')}</a></Ui>}
+      <Title actions={create && <Ui id="sales.create"><a className="primary" href="#sales/new"><Plus />{tr('sales.create')}</a></Ui>}>
+        {client ? tr('sales.by_client') : tr('sales.title')}
       </Title>
       <div className="contract-tools">
-        <div className="contract-tabs">
-          {tabs.map(([key, title]) => (
-            <a key={key} aria-current={filter === key ? 'page' : undefined}
-              href={link(key, favorite)}>{title}</a>
-          ))}
-          {filter !== 'terminated' && (
-            <a className="favorite-filter" aria-pressed={favorite} role="button"
-              href={link(filter, !favorite)}>
-              <Star fill={favorite ? 'currentColor' : 'none'} />Избранные
-            </a>
-          )}
-        </div>
+        <Ui id="sales.tabs">
+          <div className="contract-tabs">
+            {tabs().map(([key, title]) => (
+              <Ui key={key} id={`sales.tab.${key}`} data={{ filter, href: link(key, favorite) }}>
+                <a aria-current={filter === key ? 'page' : undefined}
+                  href={link(key, favorite)}>{title}</a>
+              </Ui>
+            ))}
+            {filter !== 'terminated' && (
+              <Ui id="sales.tab.favorite">
+                <a className="favorite-filter" aria-pressed={favorite} role="button"
+                  href={link(filter, !favorite)}>
+                  <Star fill={favorite ? 'currentColor' : 'none'} />{tr('sales.tab.favorite')}
+                </a>
+              </Ui>
+            )}
+          </div>
+        </Ui>
         {(stage || !!stages.data?.items.length) && (
-          <select className="stage-filter" aria-label="Статус расширения" value={stage} onChange={event => {
-            params.set('stage', event.target.value)
-            location.hash = link(filter, favorite)
-          }}>
-            <option value="">Все статусы расширений</option>
-            {stage && !stages.data?.items.some(item => item.value === stage) && <option value={stage}>{stage}</option>}
-            {stages.data?.items.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
-          </select>
+          <Ui id="sales.stage">
+            <select className="stage-filter" aria-label={tr('sales.stage')} value={stage} onChange={event => {
+              params.set('stage', event.target.value)
+              location.hash = link(filter, favorite)
+            }}>
+              <option value="">{tr('sales.all_stages')}</option>
+              {stage && !stages.data?.items.some(item => item.value === stage) && <option value={stage}>{stage}</option>}
+              {stages.data?.items.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
+            </select>
+          </Ui>
         )}
         <label className="contract-search">
           <Search />
-          <input type="search" aria-label="Поиск рассрочек" placeholder="Клиент, товар или номер"
-            value={search} onChange={e => setSearch(e.target.value)} />
+          <Ui id="sales.search">
+            <input type="search" aria-label={tr('sales.search')} placeholder={tr('sales.hint')}
+              value={search} onChange={e => setSearch(e.target.value)} />
+          </Ui>
         </label>
       </div>
       {!data ? more : !data.total ? (
-        <div className="empty">Нет договоров по выбранным условиям</div>
+        <div className="empty">{tr('sales.empty')}</div>
       ) : (
         <>
           {data.items.map(s => (

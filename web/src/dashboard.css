@@ -31,33 +31,23 @@
   color: var(--muted);
   font-size: 13px;
 }
-.home-metrics { display: grid; grid-template-columns: repeat(auto-fit,minmax(170px,1fr)); gap: 1px; background: var(--line); }
-.home-metric { padding: 18px; background: white; display: grid; gap: 10px; align-content: space-between; }
+.home-metric { padding: 18px; background: var(--card-bg,var(--surface)); display: grid; gap: 10px; align-content: space-between; }
 .home-metric span, .home-block h2 { display: flex; align-items: center; gap: 8px; }
 .home-metric span { color: var(--muted); font-weight: 600; font-size: 13px; }
 .home-metric svg, .home-block h2 svg { color: var(--accent); width: 18px; flex: none; }
 .home-metric strong { font-size: clamp(18px, 2cqw, 24px); letter-spacing: -.03em; overflow-wrap: anywhere; }
-.home-metric.late :is(strong,svg) { color: #b42318; }
+.home-metric.late :is(strong,svg) { color: var(--danger); }
 .home-metric.positive strong { color: var(--deep); }
 .home-block h2 { font-size: 17px; }
 .home-block > .line, .home-block > h2 { padding: 16px 20px; }
 .dashboard a { display: flex; align-items: center; gap: 10px; padding: 14px 20px; border-top: 1px solid var(--line); font-weight: 600; }
-.dashboard a:hover { background: #f3fbfb; }
+.dashboard a:hover { background: var(--hover); }
 .dashboard a > :first-child { min-width: 0; overflow-wrap: anywhere; }
 .dashboard a small { display: block; font-size: 13px; color: var(--muted); font-weight: 500; margin: 3px 0 0; }
 .dashboard a > b, .dashboard a > svg { margin-left: auto; flex: none; }
 .dashboard a > svg { width: 17px; color: var(--muted); }
 .dashboard a > b + svg { margin-left: 0; }
-@container (max-width: 950px) {
-  .home-metrics { grid-template-columns: repeat(6,minmax(0,1fr)); background: white; gap: 0; }
-  .home-metric { grid-column: span 2; padding: 14px; }
-  .home-metric:nth-child(n+4), .home-metric:first-child:nth-last-child(2), .home-metric:first-child:nth-last-child(2) + div { grid-column: span 3; }
-  .home-metric:nth-child(n+4) { border-top: 1px solid var(--line); }
-}
 @container (max-width: 560px) {
-  .home-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); }
-  .home-metrics > .home-metric:nth-child(n) { grid-column: span 1; padding: 12px; }
-  .home-metrics > .home-metric:first-child:nth-last-child(odd) { grid-column: 1 / -1; border-bottom: 1px solid var(--line); }
   .home-metric span { gap: 5px; font-size: 12px; }
   .home-search > div:first-child { padding-inline: 10px; gap: 8px; }
   .home-search input::placeholder { font-size: 13px; }
@@ -77,10 +67,37 @@
 .search-person > div, .home-results summary span { min-width: 0; overflow-wrap: anywhere; }
 .home-results summary { list-style: none; cursor: pointer; font-weight: 600; }
 .home-results summary::-webkit-details-marker { display: none; }
-.home-results summary:hover { background: #f3fbfb; }
+.home-results summary:hover { background: var(--hover); }
 .home-results summary small { display: block; font-weight: 500; }
 .home-results summary b { margin-left: auto; }
 .home-results summary svg { color: var(--muted); width: 17px; flex: none; }
 .home-results details[open] summary svg { transform: rotate(90deg); }
 .home-results details > div { padding: 0 18px 12px; color: var(--muted); overflow-wrap: anywhere; }
 .home-results details a { margin-top: 10px; padding: 10px 0; color: var(--deep); }
+.home-results .quick-command {
+  border: none;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  width: 100%;
+  justify-content: flex-start;
+  padding: 14px 20px;
+  text-align: left;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.home-results .quick-command > svg:last-child { margin-left: auto; width: 17px; }
+.home-results a > svg:first-child { margin-left: 0; }
+.home-results kbd {
+  margin-left: auto;
+  border: 1px solid;
+  border-radius: 5px;
+  opacity: .8;
+  font-size: 12px;
+  white-space: nowrap;
+  padding: 2px 6px;
+}
+.home-results :is(a, .quick-command) kbd + svg { margin-left: 0; }
+@container (max-width: 560px) {
+  .home-results .quick-command { padding: 12px; font-size: 14px; }
+  .home-results kbd { display: none; }
+}

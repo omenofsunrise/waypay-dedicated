@@ -34,7 +34,7 @@
 .client-contract .line { justify-content: flex-start; }
 .client-contract .line > svg { margin-left: auto; color: var(--muted); }
 .client-contract small { margin: 0; }
-.client-contract .contract-status.late { color: #a63b1b; background: #fff0e8; }
+.client-contract .contract-status.late { color: var(--warning); background: var(--warning-soft); }
 .client-contract .contract-status.ended { color: var(--muted); background: var(--paper); }
 .comment-thread { display: grid; gap: 16px; }
 .comment-thread form { gap: 10px; }
@@ -56,3 +56,5 @@
   .client-activity { grid-template-columns: minmax(0, 1fr); }
   .client-contracts { max-height: 65dvh; overflow-y: auto; }
 }
+.contract-with-menu { display: flex; align-items: center; gap: 8px; }
+.contract-with-menu .client-contract { flex: 1; min-width: 0; }

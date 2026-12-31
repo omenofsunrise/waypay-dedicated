@@ -65,7 +65,7 @@
   cursor: pointer;
 }
 .client-list tbody tr:is(:hover, :focus-within) {
-  background: #f3fbfb;
+  background: var(--table-hover,var(--hover));
 }
 .client-list tr:hover :is(.cl-name, td:last-child) {
   color: var(--accent);
@@ -220,7 +220,7 @@
   .cl-panel tbody tr,
   .cl-panel .empty {
     margin-block: 12px;
-    background: white;
+    background: var(--surface);
     border: 1px solid var(--line);
     border-radius: var(--radius);
   }
@@ -239,7 +239,7 @@
 }
 .directory input:user-invalid {
   border-color: #dc2626;
-  background: #fef2f2;
+  background: var(--danger-soft);
 }
 
 button.client-more {
@@ -252,6 +252,10 @@ button.client-more {
 }
 .client-list .client-more { margin-inline: -7px; }
 dialog.client-menu {
+  inset: 0 auto auto 0;
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  overflow-wrap: anywhere;
   position: fixed;
   margin: 0;
   width: min(300px, 100vw - 16px);
@@ -277,6 +281,30 @@ dialog.client-menu:focus { outline: none; }
   padding: 10px 12px;
   font-size: 14px;
 }
-.client-menu .client-delete { color: #b42318; }
-.client-menu .client-delete:hover:enabled { background: #fff1f0; }
+.client-menu .client-delete { color: var(--danger); }
+.client-menu .client-delete:hover:enabled { background: var(--danger-soft); }
 .client-confirm > div { display: grid; gap: 18px; }
+.contract-heading .client-more { position: relative; z-index: 1; }
+.menu-commands hr { margin: 5px 8px; border: 0; border-top: 1px solid var(--line); }
+.menu-commands summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  min-height: 44px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  font-size: 14px;
+  font-weight: 650;
+}
+.menu-commands summary::-webkit-details-marker { display: none; }
+.menu-commands summary:hover, .menu-commands details[open] > summary { background: var(--paper); }
+.menu-commands summary > svg:last-child { margin-left: auto; width: 18px; }
+.menu-commands details[open] > summary > svg:last-child { transform: rotate(90deg); }
+.menu-commands details > div { margin-left: 10px; border-left: 2px solid var(--line); }
+.menu-commands svg { flex: none; }
+.menu-commands span { min-width: 0; }
+.menu-commands [role="alert"] { color: var(--danger); }
+@media (pointer: coarse) {
+  button.client-more { min-width: 44px; min-height: 44px; }
+}

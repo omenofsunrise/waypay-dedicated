@@ -1,3 +1,4 @@
+import { tr } from './terms'
 import { useId, useState, type KeyboardEvent } from 'react'
 import { Page } from './Parts'
 import type { Contract } from './Sales'
@@ -5,9 +6,9 @@ import { useData } from './api'
 import { useWorkspace } from './model'
 import { ArrowLeftRight, Banknote, Check, ChevronDown, Wallet } from 'lucide-react'
 
-const defaults = [
-  { value: 'cash', label: 'Наличными', icon: Banknote },
-  { value: 'transfer', label: 'Переводом', icon: ArrowLeftRight },
+const defaults = () => [
+  { value: 'cash', label: tr('payment.method.cash'), icon: Banknote },
+  { value: 'transfer', label: tr('payment.method.transfer'), icon: ArrowLeftRight },
 ]
 
 export function PaymentMethod({ sale }: { sale: Contract }) {
@@ -16,8 +17,8 @@ export function PaymentMethod({ sale }: { sale: Contract }) {
   const enabled = plugins.filter(p => p.plugin.enabled).map(p => p.plugin.sha256).join(',')
   const { data, error } = useData<{items: { value: string; label: string }[]}>('/sales/payment-methods', revision + ':' + enabled)
   const options = data?.items.map(item => ({
-    ...item, icon: defaults.find(option => option.value === item.value)?.icon ?? Wallet,
-  })) ?? defaults
+    ...item, label: defaults().find(option => option.value === item.value)?.label ?? item.label, icon: defaults().find(option => option.value === item.value)?.icon ?? Wallet,
+  })) ?? defaults()
   const [value, select] = useState('')
   const selected = options.findIndex(item => item.value === value)
   const [index, highlight] = useState(-1)
@@ -63,7 +64,7 @@ export function PaymentMethod({ sale }: { sale: Contract }) {
   return (
     <>
     <div className="payment-choice">
-      <label id={id + '-label'} htmlFor={id}>Способ оплаты</label>
+      <label id={id + '-label'} htmlFor={id}>{tr('payment.method.title')}</label>
       <input type="hidden" name="method" value={current?.value ?? ''} />
       <button type="button" className="method-trigger" role="combobox" id={id}
         aria-labelledby={id + '-label'} aria-required="true" aria-expanded={open}
@@ -72,10 +73,10 @@ export function PaymentMethod({ sale }: { sale: Contract }) {
         onBlur={() => highlight(-1)} onKeyDown={navigate}
         onClick={e => open ? highlight(-1) : show(e.currentTarget)}>
         {Icon && <Icon />}
-        <span>{current?.label ?? 'Выберите способ'}</span>
+        <span>{current?.label ?? tr('payment.method.placeholder')}</span>
         <ChevronDown />
       </button>
-      {error && <small role="alert">Доступны только стандартные способы оплаты</small>}
+      {error && <small role="alert">{tr('payment.method.fallback')}</small>}
       {open && (
         <div className={'method-options' + (above ? ' above' : '')} role="listbox"
           id={id + '-list'} aria-labelledby={id + '-label'} onMouseDown={e => e.preventDefault()}>

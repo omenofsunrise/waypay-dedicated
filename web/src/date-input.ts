@@ -1,3 +1,4 @@
+import { tr } from './terms'
 export function displayDate(value: string) {
   return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value.split('-').reverse().join('.') : value
 }
@@ -12,9 +13,9 @@ export function isoDate(value: string) {
 export function validateDate(input: HTMLInputElement) {
   const iso = isoDate(input.value)
   let error = ''
-  if (input.value && !iso) error = 'Введите существующую дату в формате ДД.ММ.ГГГГ'
-  else if (iso && iso < input.min) error = 'Дата не раньше ' + displayDate(input.min)
-  else if (input.max && iso > input.max) error = 'Дата не позже ' + displayDate(input.max)
+  if (input.value && !iso) error = tr('calendar.invalid')
+  else if (iso && iso < input.min) error = (tr('calendar.min') + " ") + displayDate(input.min)
+  else if (input.max && iso > input.max) error = (tr('calendar.max') + " ") + displayDate(input.max)
   input.setCustomValidity(error)
   return error ? '' : iso
 }

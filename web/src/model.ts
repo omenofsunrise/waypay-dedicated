@@ -19,6 +19,7 @@ export const Workspace = createContext<{
   user: User
   can: (key: string) => boolean
   returnList?: string
+  scrollToTop?: () => void
   revision: number
   reload: () => void
   open: (action: Action) => void

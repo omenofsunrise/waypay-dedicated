@@ -71,6 +71,23 @@ func entityFlow(t *testing.T, mux *http.ServeMux) {
 		return v.ID
 	}
 	product := id(call("POST", "products", `{"values":{"title":"Телефон"}}`, 201))
+	for _, term := range []string{"ЕЛЕФ", product} {
+		result := call("GET", "products?search="+term+"&limit=1", "", 200)
+		if !strings.Contains(result, product) || !strings.Contains(result, `"total":1`) {
+			t.Fatal(result)
+		}
+	}
+	for _, term := range []string{"%25", "title", "absent"} {
+		result := call("GET", "products?search="+term, "", 200)
+		if !strings.Contains(result, `"total":0`) {
+			t.Fatal(result)
+		}
+	}
+	page := call("GET", "products?search=тел&offset=1&limit=1", "", 200)
+	if !strings.Contains(page, `"items":[]`) || !strings.Contains(page, `"total":1`) {
+		t.Fatal(page)
+	}
+	call("GET", "products?search="+strings.Repeat("x", 257), "", 400)
 	body := `{"state":"new","values":{"product":"` + product + `","quantity":"2"}}`
 	call("HEAD", "requests", body, 405)
 	call("POST", "requests", strings.Replace(body, product, "missing", 1), 422)

@@ -1,6 +1,10 @@
-import { useEffect, useState } from 'react'
+import { tr } from './terms'
+import { availableSearch, searchPage, type SearchProvider, type ResultItem } from './searchProviders'
+import { Boundary, Ui } from './Parts'
+import { useContext, useReducer, useEffect, useState } from 'react'
 import { ChevronRight, Search, X } from 'lucide-react'
-import { cashActions } from './financeActions'
+import { Commands, matchCommands } from './commands'
+import { CommandButton } from './CommandCenter'
 import { api, date, money } from './api'
 import { useWorkspace } from './model'
 import { useSavedSearch } from './useSavedSearch'
@@ -9,9 +13,9 @@ import { ClientInfo, PersonSummary } from './ClientInfo'
 import type { Person } from './Clients'
 
 const groups = {
-  clients: 'Клиенты', contracts: 'Рассрочки', payments: 'Платежи', guarantors: 'Поручители',
-  investors: 'Инвесторы', cash: 'Кассовые операции', clientComments: 'Комментарии клиентов',
-  contractComments: 'Комментарии к договорам', documents: 'Паспорта',
+  get clients() { return tr('search.clients') }, get contracts() { return tr('search.contracts') }, get payments() { return tr('search.payments') }, get guarantors() { return tr('search.guarantors') },
+  get investors() { return tr('search.investors') }, get cash() { return tr('search.cash') }, get clientComments() { return tr('search.client_comments') },
+  get contractComments() { return tr('search.contract_comments') }, get documents() { return tr('search.documents') },
 }
 type Kind = keyof typeof groups
 type Hit = {
@@ -22,8 +26,6 @@ type Hit = {
     reversed?: boolean; reversal?: boolean
   }
 }
-const normalize = (s: string) => s.toLowerCase().replaceAll('ё', 'е').trim()
-
 function Result({ hit }: { hit: Hit }) {
   const { kind, info, target, title } = hit
   const { can } = useWorkspace()
@@ -37,17 +39,17 @@ function Result({ hit }: { hit: Hit }) {
     <ClientInfo person={person} customer={kind === 'documents'} />
   </div>
   if (kind === 'investors') return <a href={'#investors?id=' + target + '&archived=' + Boolean(info.archived)}>
-    <span>{title}{info.archived && ' · Архив'}{info.text !== title && <small>{info.text}</small>}</span><ChevronRight />
+    <span>{title}{info.archived && (" " + tr('search.archived'))}{info.text !== title && <small>{info.text}</small>}</span><ChevronRight />
   </a>
   const panel = kind === 'contractComments' ? 'comments' : 'payments'
   const href = kind === 'clientComments' ? '#clients/' + info.person :
     '#sales/' + (info.contract ?? target) + '?from=overview&panel=' + panel + (info.terminated ? '&filter=terminated' : '')
   const label = [info.number && '№' + info.number, info.day && date(info.day),
-    info.reversed && 'Отменено', info.terminated && 'Расторгнут', info.text].filter(Boolean).join(' · ')
+    info.reversed && tr('search.reversed'), info.terminated && tr('search.terminated'), info.text].filter(Boolean).join(' · ')
   if (kind === 'cash') return <details>
-    <summary><span>{info.reversal && 'Отмена · '}{title}<small>{label}</small></span><b>{money(info.amount!)}</b><ChevronRight /></summary>
+    <summary><span>{info.reversal && (tr('search.reversal') + " ")}{title}<small>{label}</small></span><b>{money(info.amount!)}</b><ChevronRight /></summary>
     <div>{info.accounts} · {info.author}
-      {info.contract && can('sales.read') && <a href={href}>Открыть договор №{info.number}<ChevronRight /></a>}
+      {info.contract && can('sales.read') && <a href={href}>{tr('search.contract')}{info.number}<ChevronRight /></a>}
     </div>
   </details>
   const comment = kind === 'clientComments' || kind === 'contractComments'
@@ -58,11 +60,43 @@ function Result({ hit }: { hit: Hit }) {
   </a>
 }
 
-export function GlobalSearch({ sections }: { sections: { id: string; title: string }[] }) {
+type Count = { scope: string; key: string; total: number }
+type Counts = { scope: string; totals: Record<string,number> }
+function countResults(previous: Counts, { scope, key, total }: Count): Counts {
+  return { scope, totals: { ...(previous.scope === scope ? previous.totals : {}), [key]: total } }
+}
+
+function ProviderResults({ provider, query, report, scope }: {
+  provider: SearchProvider; query: string; scope: string; report: (count: Count) => void
+}) {
   const { can, revision } = useWorkspace()
+  const { data, more, error } = useInfiniteList<ListPage<ResultItem>>(query, revision,
+    (batch, signal) => searchPage(provider, { ...batch, query, signal }, can), 24)
+  const total = data?.total ?? (error ? -1 : undefined)
+  useEffect(() => {
+    if (total !== undefined) report({scope, key: provider.key, total})
+  }, [total, provider.key, report, scope])
+  if (!data?.items.length && !more) return null
+  const View = provider.render
+  const rows = data?.items.slice().sort((a,b) => (b.item.priority ?? 0) - (a.item.priority ?? 0))
+  return <div>
+    <h3>{provider.label}{data && ' · ' + data.total}</h3>
+    {rows?.map(({ id, item, href }) => {
+      const fallback = <span>{item.title ?? id}{item.subtitle && <small>{item.subtitle}</small>}</span>
+      return <a key={id} href={href}>
+        {View ? <Boundary fallback={fallback}><View item={item} query={query} /></Boundary> : fallback}
+        <ChevronRight />
+      </a>
+    })}
+    {more}
+  </div>
+}
+
+export function GlobalSearch() {
+  const { can, revision, plugins } = useWorkspace()
   const [text, change] = useSavedSearch('overview')
   const [query, set] = useState(text.trim())
-  const [kind, filter] = useState('')
+  const [selected, filter] = useState('')
   useEffect(() => {
     const timer = setTimeout(() => set(text.trim()), 220)
     return () => clearTimeout(timer)
@@ -75,56 +109,45 @@ export function GlobalSearch({ sections }: { sections: { id: string; title: stri
     contractComments: sales, documents: people && can('documents.read'),
   }
   const categories = (Object.keys(groups) as Kind[]).filter(k => allowed[k])
+  const providers = availableSearch(plugins, can)
+  const kind = selected === 'actions' || categories.some(k => k === selected) ||
+    providers.some(p => p.key === selected) ? selected : ''
+  const sources = providers.filter(p => !kind || kind === p.key)
+  const scope = JSON.stringify([query, kind, sources.map(p => p.generation)])
+  const [counts, report] = useReducer(countResults, { scope: '', totals: {} })
+  const totals = counts.scope === scope ? Object.values(counts.totals) : []
+  const complete = totals.length === sources.length && totals.every(n => n >= 0)
   const active = query && query === text.trim()
-  const key = active && categories.length && kind !== 'actions' ? JSON.stringify([query, kind]) : null
+  const key = active && categories.length && (!kind || categories.some(k => k === kind)) ? JSON.stringify([query, kind]) : null
   const { data, more } = useInfiniteList<ListPage<Hit>>(key, revision, batch =>
     api('/sales/global-search?' + new URLSearchParams({ offset: String(batch.offset), limit: String(batch.limit) }),
       { search: query, kind }), 24)
-  const commands: { id: string; title: string; aliases?: string }[] = [
-    ...sections.map(a => ({ ...a, aliases: a.id === 'sales/new' ? 'оформить договор создать рассрочку' : '' })),
-    { id: 'settings/plugins', title: 'Расширения' },
-  ]
-  if (people && can('people.manage')) commands.push(
-    { id: 'clients/new', title: 'Новый клиент', aliases: 'добавить клиента создать клиента' })
-  if (sales) commands.push(
-    { id: 'sales/list?filter=overdue', title: 'Просроченные платежи' },
-    { id: 'sales/list?filter=mine', title: 'Мои рассрочки' },
-    { id: 'sales/list?favorite=true', title: 'Избранные рассрочки' },
-    { id: 'sales/list?filter=archive', title: 'Архив рассрочек' },
-    { id: 'sales/list?filter=terminated', title: 'Расторгнутые договоры' })
-  if (allowed.investors) {
-    commands.push(
-      { id: 'investors?section=investors', title: 'Список инвесторов' },
-      { id: 'investors?action=share', title: 'Изменить долю инвестора', aliases: 'поменять процент прибыли' })
-    if (people && can('people.manage')) commands.push(
-      { id: 'investors?action=new', title: 'Добавить инвестора', aliases: 'создать новый инвестор' })
-    if (allowed.cash) {
-      commands.push({ id: 'investors?section=budget', title: 'Бюджет компании' })
-      for (const [code, title, aliases] of cashActions) commands.push({ id: 'investors?action=' + code, title, aliases })
-    }
-  }
-  const words = normalize(query).split(/\s+/)
-  const actions = commands.filter(a => {
-    const terms = normalize(a.title + ' ' + (a.aliases ?? ''))
-    return (!kind || kind === 'actions') && words.every(word => terms.includes(word))
-  }).sort((a, b) => Number(normalize(b.title).startsWith(normalize(query))) - Number(normalize(a.title).startsWith(normalize(query))))
+  const { items } = useContext(Commands)
+  const actions = active && (!kind || kind === 'actions') ? matchCommands(items, query) : []
+  const total = actions.length + (data?.total ?? 0) + totals.reduce((sum,n) => sum + n, 0)
+  const results = (positive: boolean) => sources.filter(p => ((p.priority ?? 0) > 0) === positive)
+    .map(p => <ProviderResults key={p.key} query={query} provider={p} scope={scope} report={report} />)
   function clear() { change(''); filter('') }
   return <section className="card home-search">
-    <div><Search /><input type="search" aria-label="Глобальный поиск" placeholder="Поиск по всем разделам"
+    <div><Search /><Ui id="search.query"><input type="search" aria-label={tr('search.query')} placeholder={tr('search.placeholder')}
       maxLength={256} value={text} onChange={e => e.target.value ? change(e.target.value) : clear()}
-      onKeyDown={e => { if (e.key === 'Escape') clear() }} />
-      {text && <button aria-label="Очистить поиск" onClick={clear}><X /></button>}
+      onKeyDown={e => { if (e.key === 'Escape') clear() }} /></Ui>
+      {text && <Ui id="search.clear"><button aria-label={tr('search.clear')} onClick={clear}><X /></button></Ui>}
     </div>
     {text.trim() && <div className="search-scope">
-      <select aria-label="Область поиска" value={kind} onChange={e => filter(e.target.value)}>
-        <option value="">Все категории</option>
-        <option value="actions">Действия</option>
-        {categories.map(k => <option value={k} key={k}>{groups[k]}</option>)}
-      </select>
-      {active && (data || !key) && <small>Найдено · {(data?.total ?? 0) + actions.length}</small>}
+      <Ui id="search.category">
+        <select aria-label={tr('search.category')} value={kind} onChange={e => filter(e.target.value)}>
+          <option value="">{tr('search.all')}</option>
+          <option value="actions">{tr('search.actions')}</option>
+          {categories.map(k => <option value={k} key={k}>{groups[k]}</option>)}
+          {providers.map(p => <option key={p.key} value={p.key}>{p.label}</option>)}
+        </select>
+      </Ui>
+      {active && complete && (data || !key) && <small>{tr('search.count')} {total}</small>}
     </div>}
-    {active && <div className="home-results" key={key ?? kind}>
-      {!!actions.length && <><h3>Действия</h3>{actions.map(a => <a key={a.id} href={'#' + a.id}>{a.title}<ChevronRight /></a>)}</>}
+    {active && <Ui key={scope} id="search.results"><div className="home-results">
+      {results(true)}
+      {!!actions.length && <><h3>{tr('search.actions')}</h3>{actions.map(a => <CommandButton key={a.id} item={a} />)}</>}
       {categories.map(k => {
         const rows = data?.items.filter(row => row.kind === k)
         return rows?.length ? <div key={k}><h3>{groups[k]}</h3>
@@ -132,7 +155,8 @@ export function GlobalSearch({ sections }: { sections: { id: string; title: stri
         </div> : null
       })}
       {more}
-      {!actions.length && !data?.total && !more && <p>Ничего не найдено</p>}
-    </div>}
+      {results(false)}
+      {complete && !total && !more && <p>{tr('search.empty')}</p>}
+    </div></Ui>}
   </section>
 }

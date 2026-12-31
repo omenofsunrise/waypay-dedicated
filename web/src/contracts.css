@@ -27,7 +27,7 @@
 }
 .contract-tabs .favorite-filter[aria-pressed=true] {
   border-color: #e8a00c;
-  color: #885500;
+  color: var(--warning);
 }
 .favorite-filter svg { width: 16px; }
 .contract-search { position: relative; flex: 1 1 260px; max-width: 350px; }
@@ -88,13 +88,13 @@ button.contract-star {
   font-size: 12px;
   font-weight: 700;
 }
-.contract-card[data-status="Просрочка"] .contract-status {
-  color: #a63b1b;
-  background: #fff0e8;
+.contract-card[data-status="overdue"] .contract-status {
+  color: var(--warning);
+  background: var(--warning-soft);
 }
-.contract-card[data-status="Расторгнут"] .contract-status {
+.contract-card[data-status="terminated"] .contract-status {
   color: var(--muted);
-  background: #eef1f4;
+  background: var(--paper);
 }
 .contract-arrow { color: var(--muted); }
 .contract-card dl {
@@ -119,10 +119,10 @@ button.contract-star {
   border-radius: 6px;
   height: 5px;
   overflow: hidden;
-  background: #e0e7e9;
+  background: var(--edge);
 }
 .contract-progress div { height: 100%; background: var(--accent); }
-.contract-balance .arrears { color: #b43b24; }
+.contract-balance .arrears { color: var(--danger); }
 @media (max-width: 980px) {
   .contract-search { max-width: none; }
   .contract-card { gap: 14px; }
@@ -143,5 +143,5 @@ button.contract-star {
   .contract-balance strong { font-size: 18px; }
 }
 .contract-heading .extension-action { z-index: 1; }
-.contract-stage { display: inline-block; font-size: 13px; font-weight: 650; color: #51409d; background: #f0edff; padding: 4px 10px; border-radius: 12px; }
+.contract-stage { display: inline-block; font-size: 13px; font-weight: 650; color: var(--stage); background: var(--stage-soft); padding: 4px 10px; border-radius: 12px; }
 .contract-tools .stage-filter { width: auto; max-width: 100%; }

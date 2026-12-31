@@ -1,3 +1,4 @@
+import { tr } from './terms'
 import { useRef } from 'react'
 import { acceptsAmount, editRubles } from './rubles'
 
@@ -17,7 +18,7 @@ export function RublesInput({ onEdit, ...props }: {
       inputMode="decimal"
       data-price={onEdit ? '' : undefined}
       pattern={onEdit ? '-?[0-9 ]+([.,][0-9]{1,2})?' : undefined}
-      title={onEdit ? 'Введите число с точностью до двух знаков после запятой' : undefined}
+      title={onEdit ? tr('money.precision') : undefined}
       onFocus={event => { previous.current = event.currentTarget.value }}
       onBeforeInput={event => {
         if (!acceptsAmount(event.currentTarget, event.data) || /\s/.test(event.data))

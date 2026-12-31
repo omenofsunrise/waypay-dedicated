@@ -1,3 +1,5 @@
+import { serverMessages } from './serverMessages'
+import { tr, locale } from './terms'
 import { useEffect, useState } from 'react'
 
 const meta = document.querySelector<HTMLMetaElement>('meta[name=waypay]')
@@ -73,18 +75,21 @@ export type User = {
   permissions: string[] | null
 }
 export const message = (e: unknown) =>
-  e instanceof Error ? e.message : 'Повторите попытку'
+  e instanceof Error ? e.message : tr('error.retry')
+const serverKeys = new Map<string,string>(Object.entries(serverMessages).map(([key,text]) => [text,key]))
+
 export async function api<T = void>(
   path: string,
   body?: object,
   method = body ? 'POST' : 'GET',
   key?: string,
+  signal?: AbortSignal,
 ): Promise<T> {
   if (
     !path.startsWith('/') ||
     new URL(path, location.origin).origin !== location.origin
   )
-    throw Error('Недопустимый адрес')
+    throw Error(tr('error.address'))
   const headers = new Headers({ Authorization: 'Bearer ' + token })
   if (body && !(body instanceof FormData))
     headers.set('Content-Type', 'application/json')
@@ -96,20 +101,20 @@ export async function api<T = void>(
     body: body instanceof FormData ? body : JSON.stringify(body),
     redirect: 'error',
     cache: 'no-store',
-    signal: AbortSignal.timeout(15000),
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000),
   })
   if (response.status === 401 && sent === token) end()
   if (!response.ok) {
     const issue = await response.json().catch(() => ({}))
     if (response.status === 403)
-      throw Error('Проверьте права сотрудника и доступ к серверу.')
-    if (response.status === 404) throw Error('Запись или модуль недоступны.')
+      throw Error(tr('error.forbidden'))
+    if (response.status === 404) throw Error(tr('error.not_found'))
     if (issue.error?.includes('already exists'))
-      throw Error('Такая запись уже существует.')
+      throw Error(tr('error.duplicate'))
     throw Error(
       issue.error && /[а-яё]/i.test(issue.error)
-        ? issue.error
-        : 'Не удалось выполнить запрос. Проверьте данные и соединение.',
+        ? tr(serverKeys.get(issue.error) ?? issue.error)
+        : tr('error.request'),
     )
   }
   if (response.status === 204) return undefined as T
@@ -138,9 +143,9 @@ export function useData<T>(path: string | null, revision: number | string = 0) {
   return state?.path === path ? state : { data: undefined, error: undefined }
 }
 export const date = (v?: string | null) =>
-  v ? new Date(v).toLocaleDateString('ru-RU', { timeZone: 'UTC' }) : '—'
+  v ? new Date(v).toLocaleDateString(locale, { timeZone: 'UTC' }) : '—'
 export const money = (n: number | string) =>
-  new Intl.NumberFormat('ru-RU', {
+  new Intl.NumberFormat(locale, {
     style: 'currency',
     currency: 'RUB',
     minimumFractionDigits: 0,
@@ -150,4 +155,4 @@ export const field = (d: FormData, name: string) =>
   String(d.get(name) || '').trim()
 
 export const terminationDate = (value: string) =>
-  new Date(value).toLocaleDateString('ru-RU', { timeZone: 'Europe/Moscow' })
+  new Date(value).toLocaleDateString(locale, { timeZone: 'Europe/Moscow' })

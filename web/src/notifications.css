@@ -1,0 +1,60 @@
+.notice-bell { position: relative; }
+.notice-bell b {
+  position: absolute;
+  top: 0;
+  right: 0;
+  border-radius: 12px;
+  min-width: 18px;
+  padding: 2px 4px;
+  background: #ba263a;
+  color: white;
+  font-size: 11px;
+  line-height: 14px;
+}
+dialog.notice-panel {
+  width: min(440px,100vw);
+  height: 100dvh;
+  max-height: none;
+  max-width: none;
+  margin: 0 0 0 auto;
+  border: none;
+  border-radius: var(--radius) 0 0 var(--radius);
+  padding: 0;
+  overscroll-behavior: contain;
+}
+.notice-panel > div { min-height: 100%; padding-bottom: env(safe-area-inset-bottom); }
+.notice-heading {
+  position: sticky;
+  top: 0;
+  background: var(--card-bg,var(--surface));
+  border-bottom: 1px solid var(--line);
+  padding: 16px 20px 10px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.notice-heading h2 { color: var(--ink); }
+.notice-heading button { border: 0; color: var(--deep); background: transparent; padding-inline: 8px; }
+.notice-item { padding: 18px 20px; border-bottom: 1px solid var(--line); }
+.notice-item[data-unread=true] { background: var(--soft); box-shadow: inset 3px 0 var(--accent); }
+.notice-meta, .notice-actions, .notice-empty, .notice-toast { display: flex; align-items: center; gap: 8px; }
+.notice-meta { justify-content: space-between; color: var(--muted); font-size: 12px; margin-bottom: 6px; }
+.notice-meta time { flex: none; }
+.notice-item p { color: var(--text); white-space: pre-wrap; margin-top: 6px; font-size: 14px; }
+.notice-actions { flex-wrap: wrap; }
+.notice-actions:not(:empty) { margin-top: 12px; }
+.notice-actions button { padding: 7px 10px; min-height: 40px; font-size: 14px; color: var(--deep); }
+.notice-actions button[aria-label] { margin-left: auto; }
+.notice-empty { justify-content: center; min-height: 40dvh; color: var(--muted); }
+.notice-panel [role=alert] { padding: 12px; color: var(--danger); }
+.notice-toast {
+  position: fixed;
+  top: 78px;
+  right: 12px;
+  width: min(390px,100vw - 24px);
+  padding: 8px;
+  z-index: 98;
+  box-shadow: 0 12px 40px #101c2c32;
+}
+.notice-toast button { border: none; text-align: left; background: transparent; overflow-wrap: anywhere; }
+.notice-toast button:first-child { flex: 1; justify-content: start; }
+.notice-toast svg { color: var(--accent); }
